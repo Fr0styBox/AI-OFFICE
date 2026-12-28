@@ -2,7 +2,7 @@
 
 ## Prerequisites
 - Node.js ≥ 22 (LTS)
-- pnpm ≥ 9 (or npm ≥ 10)
+- npm ≥ 10
 - Git
 
 ## Quick Start
@@ -16,7 +16,7 @@ npm run test
 
 ## Monorepo Structure
 ```
-ai-office-audit/
+AI-OFFICE/
 ├── packages/
 │   ├── ai-office-core              # Core engine (ZERO platform deps)
 │   ├── ai-office-cli               # Unified CLI (bin: ai-office)
@@ -34,12 +34,12 @@ ai-office-audit/
 | `npm run build` | Build all 6 packages (Turbo) |
 | `npm run typecheck` | TypeScript strict check all |
 | `npm run lint` | ESLint (flat config) all |
-| `npm run test` | Vitest all packages (555+ tests) |
+| `npm run test` | Vitest all packages |
 | `npm run test:watch` | Watch mode |
-| `npm run coverage` | Coverage report |
+| `npm run coverage` | Coverage report for `ai-office-core` |
 | `npm run docs:check` | Verify docs sync |
 | `npx knip` | Dead code detection |
-| `npm run smoke` | Quick integration test |
+| `npm run smoke` | Engine smoke run, no host |
 
 ## Running a Single Host
 ```bash
@@ -59,25 +59,25 @@ npx ai-office-cli install --platform antigravity
 
 ## Testing
 - Unit: `npm run test` (all packages)
-- E2E per host: `npm test
-- Coverage: `npm run coverage` (core 90%, adapters 80%)
+- One package: `npm test -w ai-office-cli` (build first)
+- Coverage: `npm run coverage` reports `ai-office-core`; CI enforces no minimum
 
 ## Release Process
 1. Changeset: `npx changeset` → `npx changeset version`
 2. Merge to main → CI must pass
 3. Publish a GitHub release for the version
 4. `publish.yml` runs and publishes the six packages
-5. Verify provenance on npm
+5. Verify provenance: `npm view <package>@<version> dist.attestations` (5.3.0 was published manually and has none)
 
 ## Debugging
-- Logs: `DEBUG=oficina:* npx ai-office-cli ...`
+- Logs go to stderr. There is no debug environment variable; the level is set in code with `configureLogging`.
 - State: `.oficina/state.json`
 - Artifacts: `.oficina/artifacts/<card-id>/`
 
 ## Common Issues
 | Issue | Solution |
 |-------|----------|
-| `npm ci` fails | Delete `node_modules` + `package-lock.json`, re-run |
+| `npm ci` fails | Delete `node_modules` and re-run. Keep `package-lock.json`: `npm ci` needs it |
 | Type errors after edit | `npm run build` (rebuilds dist) |
 | Scope guard blocks valid path? | Check `card.scope.mayTouch` includes directory with `/` suffix |
-| Tests flaky on macOS | Path normalization (`/var` vs `/private/var`) — see T-06 |
+| Path tests fail on macOS | Compare resolved paths (`/var` is a link to `/private/var`) |

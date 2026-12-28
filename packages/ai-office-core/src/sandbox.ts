@@ -776,6 +776,37 @@ function plainTokens(args: string | string[]): string[] {
 }
 
 /**
+ * Tramos entre comillas que el shell trata como texto. Ante la duda devuelve
+ * vacío (todo `>` cuenta): shells anidados, heredocs, comentarios, comillas sin
+ * cerrar y `$(…)` dentro de comillas dobles.
+ */
+function inertQuotedRanges(command: string): Array<[number, number]> {
+  if (command.includes("<<")) return []
+  const ranges: Array<[number, number]> = []
+  let outside = ""
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!
+    if (ch === "\\" && (command[i + 1] === '"' || command[i + 1] === "'")) {
+      i += 1
+      continue
+    }
+    if (ch !== '"' && ch !== "'") {
+      if (ch === "#" && /(^|\s)$/.test(outside)) return []
+      outside += ch
+      continue
+    }
+    let end = i + 1
+    while (end < command.length && command[end] !== ch) end += ch === '"' && command[end] === "\\" ? 2 : 1
+    if (end >= command.length) return []
+    if (!(ch === '"' && /\$\(|`/.test(command.slice(i, end)))) ranges.push([i, end])
+    i = end
+    outside += " "
+  }
+  const nested = /\b(?:bash|sh|zsh|dash|ksh|cmd|powershell|pwsh|eval|ssh|su|xargs|iex|invoke-expression)\b/i
+  return nested.test(outside) ? [] : ranges
+}
+
+/**
  * Extrae los paths que un comando de shell puede escribir.
  *
  * ## Por qué no es un parser de shell
@@ -821,7 +852,10 @@ export function analyzeShellCommand(command: string): ShellCandidate[] {
   }
 
   const redirect = /(?:^|[^0-9>|&=-])(?:\d*>>?|&>>?|\|>)\s*("[^"]*"|'[^']*'|[^\s;|&>]+)/g
+  const quoted = inertQuotedRanges(command)
   for (const m of command.matchAll(redirect)) {
+    const at = m.index + m[0].indexOf(">")
+    if (quoted.some(([start, end]) => at > start && at < end)) continue
     add(m[1], "redirect")
   }
 

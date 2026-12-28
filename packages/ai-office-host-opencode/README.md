@@ -1,45 +1,54 @@
 # ai-office-host-opencode
 
-OpenCode native plugin for AI-OFFICE.
+OpenCode plugin adapter for [AI-OFFICE](https://github.com/SOCRAMbt/AI-OFFICE#readme): work cards with scope limits, review, evidence and quality gates.
 
-## Overview
+## Status
 
-This package provides the native OpenCode plugin for AI-OFFICE. It implements the HostAdapter interface using the official `@opencode/plugin` SDK v2.
+The current source loads in OpenCode 2.6.7 and spawns subagents there. A full card closed with a real model has not been observed; that flow is covered by a test with a fake host context.
 
-## Features
+**Published 5.3.0 never spawns subagents in OpenCode.** The fix is listed under Unreleased in the [CHANGELOG](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/packages/ai-office-host-opencode/CHANGELOG.md).
 
-- **Native plugin** — loads as `~/.config/opencode/plugins/oficina.js`
-- **18 tools registered** — full AI-OFFICE toolset
-- **7 hooks** — PreToolUse, PostToolUse, Stop, scope-check, tripwire, auto-continuation
-- **Zero config** — auto-detects OpenCode session
-
-## Installation
-
-Installed automatically via `ai-office-cli`:
+## Install
 
 ```bash
 npx ai-office-cli install --platform opencode
 ```
 
-## Architecture
+This writes the plugin entry to `~/.config/opencode/plugins/oficina.js` (or `<dir>/.opencode/plugins/oficina.js` with `--target <dir>`). Then install its dependencies in that config folder and restart OpenCode:
 
-Implements `HostAdapter` from `ai-office-core` using `@opencode/plugin` v2:
+```bash
+cd ~/.config/opencode
+npm install ai-office-core ai-office-host-opencode @opencode/plugin
+```
 
-- `ctx.tool.transform` — registers 18 tools
-- `ctx.tool.hook("execute.before")` — scope guard + tripwire arm
-- `ctx.tool.hook("execute.after")` — tripwire check
-- `ctx.permission.hook("evaluate")` — deny at framework level
-- `ctx.session.hook("context")` — state travels with each call
-- `ctx.session.hook("compaction")` — state survives compaction
-- `ctx.event.subscribe` — auto-continuation + cost tracking
+Requires Node.js 22 or later and OpenCode with the `@opencode/plugin` v2 SDK.
 
-## Entry Point
+## What it registers
 
-The plugin installs to `~/.config/opencode/plugins/oficina.js` (ESM) which resolves `ai-office-host-opencode` at runtime.
+18 tools:
 
-## Keywords
+`oficina_plan`, `oficina_assign`, `oficina_dispatch`, `oficina_spawn`, `oficina_brief`, `oficina_next`, `oficina_submit`, `oficina_review`, `oficina_evidence`, `oficina_gate`, `oficina_status`, `oficina_board`, `oficina_mesa`, `oficina_ficha`, `oficina_bus`, `oficina_bus_cleanup`, `oficina_escalate`, `oficina_stop`.
 
-`opencode`, `plugin`, `agent-orchestration`, `multi-agent`, `typescript`
+Hooks:
+
+| Hook | Purpose |
+|------|---------|
+| `tool.hook("execute.before")` | Scope guard, tripwire snapshot, coordinator write lock |
+| `tool.hook("execute.after")` | Tripwire check |
+| `permission.hook("evaluate")` | Deny out-of-scope operations |
+| `session.hook("context")` | Adds run state to each model call |
+| `session.hook("compaction")` | Keeps run state through compaction |
+| `event.subscribe` (`session.idle`) | Resumes the coordinator while cards are open, up to a limit |
+
+## Working a card
+
+Ask OpenCode to use the `oficina` tools. A card is `done` only after an approved review, evidence for each acceptance criterion and a passing gate. `ai-office run` is not available for OpenCode.
+
+## Links
+
+- [Documentation](https://github.com/SOCRAMbt/AI-OFFICE#readme)
+- [Security Policy](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/SECURITY.md)
+- [Issues](https://github.com/SOCRAMbt/AI-OFFICE/issues)
 
 ## License
 

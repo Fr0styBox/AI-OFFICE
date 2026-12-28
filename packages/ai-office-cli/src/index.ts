@@ -22,6 +22,7 @@ import inquirer from 'inquirer';
 import {AdapterFactory, detectPlatform, type PlatformType} from 'ai-office-core/host'
 import {OfficeFactory} from 'ai-office-core'
 import * as path from 'node:path';
+import {homedir} from 'node:os'
 import {resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
@@ -50,8 +51,6 @@ let platformOverride: string | undefined;
 // Global options
 program
   .option('-p, --platform <platform>', `Force platform (${INSTALLABLE.join('|')})`)
-  .option('-c, --config-dir <dir>', 'Configuration directory')
-  .option('-v, --verbose', 'Verbose output')
   .hook('preAction', (thisCommand) => {
     // The global -p/--platform may be parsed at the program level (commander
     // assigns it there when it follows the subcommand name); read both.
@@ -65,20 +64,20 @@ program
   .command('install')
   .description('Install AI-OFFICE configuration for a platform')
   .option('--platform <platform>', `Platform to install for (${INSTALLABLE.join('|')})`)
-  .option('--target <path>', 'Target directory for installation (workspace root, or ~ for global)')
+  .option('--target <path>', 'Project directory, or ~ for global (default: codex and antigravity use the current directory; opencode and claude-code are global)')
   .option('--json', 'Output JSON result')
   .action(async (options) => {
     // The global -p/--platform can shadow the subcommand flag in commander;
     // fall back to the value captured in preAction.
     const targetPlatform = options.platform || platformOverride || await selectPlatform();
-    const targetDir = options.target || process.cwd();
+    const target: string | undefined = options.target;
     // --json means PURE stdout: no spinner, no chalk lines — only the JSON
     // document. Human progress goes to stderr so pipes stay parseable.
     const json = Boolean(options.json);
     const spinner = json ? null : ora(`Installing AI-OFFICE for ${targetPlatform}...`).start();
 
     try {
-      const result = await installPlatform(targetPlatform, targetDir);
+      const result = await installPlatform(targetPlatform, target);
       if (json) {
         console.log(JSON.stringify({ ok: true, ...result }));
       } else {
@@ -86,11 +85,7 @@ program
         if (result.installedTo) {
           console.log(chalk.dim(`  -> ${result.installedTo}`));
         }
-        if (targetPlatform === 'claude-code' && result.installedTo) {
-          console.log('Finish inside your terminal:');
-          console.log(`  claude plugin marketplace add "${result.installedTo}"`);
-          console.log('  claude plugin install ai-office@ai-office');
-        }
+        for (const line of result.nextSteps) console.log(line);
       }
     } catch (error) {
       if (json) {
@@ -107,7 +102,7 @@ program
 // run command
 program
   .command('run')
-  .description('Run a prompt using AI-OFFICE on the detected platform')
+  .description('Send one prompt to the claude, codex or agy CLI (no gates, no agent limits; not available for opencode)')
   .argument('<prompt>', 'Prompt to run')
   .option('-d, --dir <dir>', 'Working directory')
   .action(async (prompt, options) => {
@@ -116,6 +111,12 @@ program
 
     if (isRetired(platform)) {
       console.error(chalk.red(`${platform}: ${RETIRED_MESSAGE}`));
+      process.exit(1);
+    }
+
+    // The OpenCode adapter needs the plugin context that only OpenCode provides.
+    if (platform === 'opencode') {
+      console.error(chalk.red('run is not available for opencode: restart OpenCode and ask it to use the oficina tools.'));
       process.exit(1);
     }
 
@@ -151,15 +152,16 @@ program
 // detect command
 program
   .command('detect')
-  .description('Detect the current platform')
+  .description('Detect the host from environment variables in this shell')
   .action(() => {
     const platform = detectPlatform();
     if (platform && !isRetired(platform)) {
-      console.log(chalk.green(`Detected platform: ${platform}`));
+      console.log(chalk.green(`Detected platform: ${platform} (from environment variables)`));
     } else if (platform && isRetired(platform)) {
       console.log(chalk.yellow(`${platform} is retired as an install target. ${RETIRED_MESSAGE}`));
     } else {
-      console.log(chalk.yellow('No platform detected. Set one of these env vars:'));
+      console.log(chalk.yellow('No host session detected in this shell. This does not check which CLIs are installed.'));
+      console.log('It looks for one of these env vars:');
       console.log('  OPENCODE_CONFIG_DIR, OPENCODE_SESSION_ID (OpenCode)');
       console.log('  CODEX_SESSION_ID (Codex)');
       console.log('  CLAUDE_CODE_ENTRYPOINT (Claude Code)');
@@ -170,18 +172,16 @@ program
 // config command
 program
   .command('config')
-  .description('Manage AI-OFFICE configuration')
-  .option('--list', 'List all configurations')
-  .action((options) => {
-    if (options.list) {
-      console.log('Configurations:');
-      console.log('  opencode: ~/.config/opencode/plugins/oficina.js');
-      console.log('  codex: ~/.codex/plugins/ai-office/ + ~/.agents/plugins/marketplace.json');
-      console.log('  claude-code: ~/.claude/plugins/ai-office-marketplace/');
-      console.log('  antigravity: <workspace>/.agents/plugins/ai-office/ (or ~/.gemini/config/plugins/)');
-      console.log('');
-      console.log(chalk.dim('Retired (use the proof-of-done skill): cursor, grok, gemini'));
-    }
+  .description('Show where each platform is installed')
+  .option('--list', 'Same as "config" (kept for compatibility)')
+  .action(() => {
+    console.log('Install locations:');
+    console.log('  opencode: ~/.config/opencode/plugins/oficina.js (or <dir>/.opencode/plugins/ with --target <dir>)');
+    console.log('  codex: <dir>/.codex/plugins/ai-office/ + <dir>/.agents/plugins/marketplace.json (--target ~ for global)');
+    console.log('  claude-code: ~/.claude/plugins/ai-office-marketplace/ (or <dir>/.claude/plugins/ with --target <dir>)');
+    console.log('  antigravity: <dir>/.agents/plugins/ai-office/ (--target ~: ~/.gemini/config/plugins/ai-office/)');
+    console.log('');
+    console.log(chalk.dim('Retired (use the proof-of-done skill): cursor, grok, gemini'));
   });
 
 program.parse();
@@ -231,57 +231,77 @@ async function loadAdapter(platform: string): Promise<void> {
   }
 }
 
+type InstallResult = { installedTo: string; nextSteps: string[] };
+
+/** `~` and `~/x` are not expanded by cmd.exe or when quoted, so do it here. */
+function expandTarget(target: string): string {
+  const expanded = target === '~' || /^~[\\/]/.test(target) ? path.join(homedir(), target.slice(1)) : target;
+  return path.resolve(expanded);
+}
+
+function isHome(dir: string): boolean {
+  // Windows paths are case-insensitive.
+  const norm = (p: string) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  return norm(dir) === norm(homedir());
+}
+
 async function installPlatform(
   platform: string,
-  targetDir: string,
-): Promise<{ skipped: string[]; installedTo?: string }> {
-  const fs = await import('node:fs/promises');
-  const os = await import('node:os');
-  const skipped: string[] = [];
-
+  target: string | undefined,
+): Promise<InstallResult & { skipped: string[] }> {
   if (isRetired(platform)) {
     throw new Error(`${platform}: ${RETIRED_MESSAGE}`);
   }
 
-  // Full-copy native plugins: manifest + skills + hooks (official layout).
-  if (platform === 'antigravity') {
-    const installedTo = await installAntigravityPlugin(targetDir);
-    return { skipped, installedTo };
-  }
-  if (platform === 'codex') {
-    const installedTo = await installCodexPlugin(targetDir);
-    return { skipped, installedTo };
-  }
-
-  if (platform === 'claude-code') {
-    const installedTo = await installClaudeCodePlugin(targetDir);
-    return { skipped, installedTo };
-  }
-
-  const configPaths: Record<string, string> = {
-    opencode: '~/.config/opencode/plugins/oficina.js',
-  };
-
-  const configPath = configPaths[platform];
-  if (!configPath) {
-    throw new Error(`Unknown platform: ${platform}`);
-  }
-
-  const homedir = os.homedir();
-  const fullPath = targetDir.startsWith('~')
-    ? configPath.replace('~', homedir)
-    : (targetDir === process.cwd() ? configPath.replace('~', homedir) : path.join(targetDir, configPath.replace('~/', '')));
-
-  const dir = path.dirname(fullPath);
-  await fs.mkdir(dir, { recursive: true });
+  const dir = target === undefined ? undefined : expandTarget(target);
+  // OpenCode and Claude Code default to the personal install; Codex and
+  // Antigravity default to the current project.
+  const projectDir = dir === undefined || isHome(dir) ? undefined : dir;
+  const skipped: string[] = [];
 
   switch (platform) {
+    // Full-copy native plugins: manifest + skills + hooks (official layout).
+    case 'antigravity':
+      return { skipped, ...(await installAntigravityPlugin(dir ?? process.cwd())) };
+    case 'codex':
+      return { skipped, ...(await installCodexPlugin(dir ?? process.cwd())) };
+    case 'claude-code':
+      return { skipped, ...(await installClaudeCodePlugin(projectDir)) };
     case 'opencode':
-      await writeOpenCodeConfig(fullPath);
-      break;
+      return { skipped, ...(await installOpenCodePlugin(projectDir)) };
+    default:
+      throw new Error(`Unknown platform: ${platform}`);
+  }
+}
+
+/**
+ * Writes the plugin entry into the OpenCode config directory:
+ *   - personal: `~/.config/opencode/plugins/oficina.js`
+ *   - project:  `<target>/.opencode/plugins/oficina.js`
+ */
+async function installOpenCodePlugin(projectDir: string | undefined): Promise<InstallResult> {
+  const fs = await import('node:fs/promises');
+  const configDir = projectDir ? path.join(projectDir, '.opencode') : path.join(homedir(), '.config', 'opencode');
+  const file = path.join(configDir, 'plugins', 'oficina.js');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await writeOpenCodeConfig(file);
+
+  // Without its own package.json, `npm install` walks up and installs into a
+  // parent project. Never overwrite an existing one.
+  try {
+    await fs.writeFile(path.join(configDir, 'package.json'), '{\n  "private": true\n}\n', { flag: 'wx' });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   }
 
-  return { skipped, installedTo: fullPath };
+  return {
+    installedTo: file,
+    nextSteps: [
+      'Next, install the dependencies, then restart OpenCode:',
+      `  cd "${configDir}"`,
+      '  npm install ai-office-core ai-office-host-opencode @opencode/plugin',
+    ],
+  };
 }
 
 /**
@@ -290,9 +310,8 @@ async function installPlatform(
  *   - workspace: <target>/.agents/plugins/ai-office/
  *   - global:    ~/.gemini/config/plugins/ai-office/  (target "~")
  */
-async function installAntigravityPlugin(targetDir: string): Promise<string> {
+async function installAntigravityPlugin(targetDir: string): Promise<InstallResult> {
   const fs = await import('node:fs/promises');
-  const os = await import('node:os');
 
   // Resolve the installed ai-office-host-antigravity package root at runtime.
   // The package exports only the ESM "import" condition, so resolve via
@@ -301,11 +320,11 @@ async function installAntigravityPlugin(targetDir: string): Promise<string> {
   const entryPath = fileURLToPath(entryUrl);
   const pluginRoot = path.resolve(path.dirname(entryPath), '..');
 
-  // bash and zsh expand `~` before we see it, so also compare with the home dir.
-  const isGlobal = targetDir === '~' || targetDir.startsWith('~/') || path.resolve(targetDir) === os.homedir();
+  // bash and zsh expand `~` before we see it, so compare with the home dir.
+  const isGlobal = isHome(targetDir);
   const base = isGlobal
-    ? path.join(os.homedir(), '.gemini', 'config', 'plugins')
-    : path.join(targetDir === '~' ? os.homedir() : targetDir, '.agents', 'plugins');
+    ? path.join(homedir(), '.gemini', 'config', 'plugins')
+    : path.join(targetDir, '.agents', 'plugins');
   const dest = path.join(base, 'ai-office');
 
   await fs.mkdir(dest, { recursive: true });
@@ -316,7 +335,13 @@ async function installAntigravityPlugin(targetDir: string): Promise<string> {
     await fs.cp(src, path.join(dest, item), { recursive: true });
   }
 
-  return dest;
+  return {
+    installedTo: dest,
+    nextSteps: [
+      `Next, start a new Antigravity session${isGlobal ? '' : ` in "${targetDir}"`} and ask:`,
+      '  Use the ai-office skill to work card T-00.',
+    ],
+  };
 }
 
 /**
@@ -330,23 +355,50 @@ async function installAntigravityPlugin(targetDir: string): Promise<string> {
  * `source.path` is relative to the marketplace root (the dir that CONTAINS
  * `.agents/plugins/`), not to the `.agents/plugins/` folder itself.
  */
-async function installCodexPlugin(targetDir: string): Promise<string> {
+async function installCodexPlugin(root: string): Promise<InstallResult> {
   const fs = await import('node:fs/promises');
-  const os = await import('node:os');
 
   // Resolve the installed ai-office-host-codex package root at runtime.
   const entryUrl = import.meta.resolve('ai-office-host-codex');
   const entryPath = fileURLToPath(entryUrl);
   const pluginRoot = path.resolve(path.dirname(entryPath), '..');
 
-  const isGlobal = targetDir === '~' || targetDir.startsWith('~/');
-  const home = os.homedir();
-  const root = isGlobal ? home : targetDir; // marketplace root
+  // `root` is the marketplace root: the home dir or the project.
   const dest = path.join(root, '.codex', 'plugins', 'ai-office');
   const marketplacePath = path.join(root, '.agents', 'plugins', 'marketplace.json');
   // Marketplace root contains `.agents/plugins/`, so a personal install under
   // `~/.codex/plugins/` is `./.codex/plugins/ai-office` from the root.
   const sourcePath = `./.codex/plugins/ai-office`;
+
+  // Read the marketplace before touching anything: it may list other plugins,
+  // so only a missing file may be replaced by a new one.
+  type Marketplace = {
+    name?: string;
+    interface?: { displayName?: string };
+    plugins: Array<Record<string, unknown>>;
+  };
+  let marketplace: Marketplace = { name: 'local-plugins', plugins: [] };
+  let raw: string | undefined;
+  try {
+    raw = await fs.readFile(marketplacePath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new Error(`Cannot read ${marketplacePath}: ${(err as Error).message}`);
+    }
+  }
+  if (raw !== undefined) {
+    let parsed: Marketplace;
+    try {
+      parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as Marketplace;
+    } catch {
+      throw new Error(`${marketplacePath} is not valid JSON. Fix or move it, then install again. Nothing was changed.`);
+    }
+    if (!parsed || !Array.isArray(parsed.plugins)) {
+      throw new Error(`${marketplacePath} has no "plugins" array. Fix or move it, then install again. Nothing was changed.`);
+    }
+    marketplace = parsed;
+  }
+  marketplace.name ||= 'local-plugins';
 
   await fs.mkdir(dest, { recursive: true });
 
@@ -357,18 +409,6 @@ async function installCodexPlugin(targetDir: string): Promise<string> {
   }
 
   // Upsert the marketplace entry (create the file if it doesn't exist).
-  type Marketplace = {
-    name: string;
-    interface?: { displayName?: string };
-    plugins: Array<Record<string, unknown>>;
-  };
-  let marketplace: Marketplace = { name: 'local-plugins', plugins: [] };
-  try {
-    const raw = JSON.parse(await fs.readFile(marketplacePath, 'utf-8')) as Marketplace;
-    if (raw && Array.isArray(raw.plugins)) marketplace = raw;
-  } catch {
-    // Missing or invalid marketplace file: start fresh (don't crash the install).
-  }
   const entry = {
     name: 'ai-office',
     source: { source: 'local', path: sourcePath },
@@ -376,25 +416,45 @@ async function installCodexPlugin(targetDir: string): Promise<string> {
     category: 'Productivity',
     interface: { displayName: 'AI-OFFICE' },
   };
-  const idx = marketplace.plugins.findIndex((p) => p.name === 'ai-office');
+  const idx = marketplace.plugins.findIndex((p) => p?.name === 'ai-office');
   if (idx >= 0) marketplace.plugins[idx] = entry;
   else marketplace.plugins.push(entry);
   await fs.mkdir(path.dirname(marketplacePath), { recursive: true });
   await fs.writeFile(marketplacePath, JSON.stringify(marketplace, null, 2) + '\n', 'utf-8');
 
-  return dest;
+  return {
+    installedTo: dest,
+    nextSteps: [
+      'Next:',
+      `  codex plugin add ai-office@${marketplace.name}`,
+      '  Then open Codex and trust the ai-office hook in /hooks.',
+    ],
+  };
 }
 
 async function writeOpenCodeConfig(filePath: string): Promise<void> {
   const fs = await import('node:fs/promises');
   const config = `
 // AI-OFFICE OpenCode Plugin Entry (SDK: @opencode/plugin v2)
+import {existsSync} from 'node:fs'
+import {homedir} from 'node:os'
+import {dirname, join, resolve} from 'node:path'
 import {Plugin} from '@opencode/plugin'
 import {OfficeFactory} from 'ai-office-core'
 import {OpenCodeAdapter} from 'ai-office-host-opencode'
 import {logger} from 'ai-office-core'
 
 const log = logger("oficina:v2");
+
+// office.init() creates .oficina/, so only call it where a run already exists.
+// In a new project the oficina tools initialize the office on first use.
+function hasRun(start) {
+  for (let dir = resolve(start); dir !== homedir(); dir = dirname(dir)) {
+    if (existsSync(join(dir, '.oficina', 'state.json'))) return true;
+    if (dirname(dir) === dir) break;
+  }
+  return false;
+}
 
 export default Plugin.define({
   id: "oficina",
@@ -408,7 +468,7 @@ export default Plugin.define({
     adapter.setOfficeFactory(factory);
 
     const office = factory.getPrimary(cwd);
-    await office.init();
+    if (hasRun(cwd)) await office.init();
 
     await adapter.registerTools(office);
     await adapter.registerScopeGuardHooks();
@@ -429,15 +489,13 @@ export default Plugin.define({
  *   - personal: `~/.claude/plugins/ai-office-marketplace/`
  *   - project:  `<target>/.claude/plugins/ai-office-marketplace/`
  */
-async function installClaudeCodePlugin(targetDir: string): Promise<string> {
+async function installClaudeCodePlugin(projectDir: string | undefined): Promise<InstallResult> {
   const fs = await import('node:fs/promises');
-  const os = await import('node:os');
 
   const entryPath = fileURLToPath(import.meta.resolve('ai-office-host-claudecode'));
   const pluginRoot = path.resolve(path.dirname(entryPath), '..');
 
-  const isGlobal = targetDir === '~' || targetDir.startsWith('~/') || targetDir === process.cwd();
-  const root = path.join(isGlobal ? os.homedir() : targetDir, '.claude', 'plugins', 'ai-office-marketplace');
+  const root = path.join(projectDir ?? homedir(), '.claude', 'plugins', 'ai-office-marketplace');
   const dest = path.join(root, 'ai-office');
 
   for (const item of ['.claude-plugin', 'skills', 'agents', 'commands', 'hooks']) {
@@ -452,7 +510,14 @@ async function installClaudeCodePlugin(targetDir: string): Promise<string> {
   await fs.mkdir(path.join(root, '.claude-plugin'), { recursive: true });
   await fs.writeFile(path.join(root, '.claude-plugin', 'marketplace.json'), JSON.stringify(marketplace, null, 2) + '\n', 'utf-8');
 
-  return root;
+  return {
+    installedTo: root,
+    nextSteps: [
+      'Finish inside your terminal:',
+      `  claude plugin marketplace add "${root}"`,
+      '  claude plugin install ai-office@ai-office',
+    ],
+  };
 }
 
 /**

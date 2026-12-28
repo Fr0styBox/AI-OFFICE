@@ -48,6 +48,7 @@ export function createSessionIdleHook(office: Office, options: SessionIdleOption
     if (!sessionID) return
 
     try {
+      if (!(await office.openExisting())) return
       const state = await office.loadState()
 
       // La oficina tiene que estar corriendo. Una corrida pausada, bloqueada
@@ -71,8 +72,16 @@ export function createSessionIdleHook(office: Office, options: SessionIdleOption
 
       if (!hayTrabajo) return
 
-      // Tope de auto-reanudaciones.
+      // Solo se empuja al coordinador: un worker que termina su turno queda
+      // idle a propósito. Sin binding es el coordinador; con binding, lo es si
+      // su ficha puede delegar.
       const binding = state.sessions[sessionID]
+      if (binding && binding.agentId !== "primary") {
+        const roster = await office.loadRoster(state.runId)
+        if (!roster.agents[binding.agentId]?.canDelegate) return
+      }
+
+      // Tope de auto-reanudaciones.
       const resumes = binding?.autoResumes ?? 0
       if (resumes >= maxAutoResumes) {
         log.warn("tope de auto-reanudaciones alcanzado", { sessionID, resumes })
@@ -130,13 +139,16 @@ export function createSessionIdleHook(office: Office, options: SessionIdleOption
         "No declares la corrida terminada mientras queden cards sin DONE. Si estás trabado, pedí ayuda por el bus o escalá.",
       )
 
-      state.sessions[sessionID] = {
-        agentId: binding?.agentId ?? "primary",
-        cardId: binding?.cardId ?? null,
-        updatedAt: new Date().toISOString(),
-        autoResumes: resumes + 1,
-      }
-      await office.saveState(state)
+      await office.runUnderLock(async (fresh) => {
+        const current = fresh.sessions[sessionID]
+        fresh.sessions[sessionID] = {
+          agentId: current?.agentId ?? "primary",
+          cardId: current?.cardId ?? null,
+          updatedAt: new Date().toISOString(),
+          autoResumes: resumes + 1,
+        }
+        await office.saveState(fresh)
+      })
 
       log.info("auto-reanudando sesión", {
         sessionID,

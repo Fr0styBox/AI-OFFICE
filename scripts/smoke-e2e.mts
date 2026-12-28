@@ -9,9 +9,9 @@ import fs from "node:fs/promises"
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "oficina-smoke-e2e-"))
 await fs.writeFile(path.join(tmp, "package.json"), JSON.stringify({ name: "demo", scripts: { build: "true", lint: "true", test: "true", typecheck: "true" } }))
 
-const { Office } = await import("../src/core/office.js")
-const { buildTools } = await import("../src/tools/index.js")
-const { CHANNELS } = await import("../src/core/bus.js")
+const { Office } = await import("../packages/ai-office-core/src/office.js")
+const { buildTools } = await import("../packages/ai-office-core/src/tools/index.js")
+const { CHANNELS } = await import("../packages/ai-office-core/src/bus.js")
 
 let ok = 0
 let fail = 0

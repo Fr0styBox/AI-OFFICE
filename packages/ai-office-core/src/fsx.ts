@@ -15,6 +15,14 @@ import path from "node:path"
 import { logger } from "./log.js"
 const log = logger("oficina:fsx")
 
+/** Firma `mtime:size` de lo último que este proceso escribió en cada archivo. */
+const engineWrites = new Map<string, string>()
+
+/** ¿El archivo sigue tal como lo dejó el motor? */
+export function isEngineWrite(filePath: string, signature: string): boolean {
+  return engineWrites.get(path.resolve(filePath)) === signature
+}
+
 /** Escribe un archivo de forma atómica: tmp único + rename con backoff ante EPERM/EBUSY/EACCES (NTFS). */
 export async function writeAtomic(filePath: string, contents: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true })
@@ -42,6 +50,8 @@ export async function writeAtomic(filePath: string, contents: string): Promise<v
       }
     }
     if (lastErr) throw lastErr
+    const written = await fs.lstat(filePath).catch(() => undefined)
+    if (written) engineWrites.set(path.resolve(filePath), `${written.mtimeMs}:${written.size}`)
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch((e) => log.warn("rm tmp failed", { error: String(e) }))
     throw err

@@ -20,6 +20,7 @@ export function createCompactingHook(office: Office) {
     output: { context: string[]; prompt?: string },
   ): Promise<void> {
     try {
+      if (!(await office.openExisting())) return
       const state = await office.loadState()
       if (!state.objective) return
 

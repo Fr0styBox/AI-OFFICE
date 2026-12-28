@@ -25,6 +25,7 @@ export function createSystemTransformHook(office: Office) {
     output: { system: string[] },
   ): Promise<void> {
     try {
+      if (!(await office.openExisting())) return
       const state = await office.loadState()
       const texto = await buildSystemPrompt(office, state)
       if (!texto) return

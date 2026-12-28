@@ -9,14 +9,15 @@ import type { HostAdapter, SessionConfig, Session, SessionResult, PromptOptions,
 import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { resolveCodexCommand } from './resolveCodex.js';
 
 type Usage = { input: number; output: number; total: number };
-type CodexSessionState = { sessionId: string; cwd: string; model?: ModelConfig; process: ChildProcess | null; lastResult: string; lastUsage: Usage };
-type CodexEvent = { item?: { text?: string; content?: string; message?: string; usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number } }; message?: string; result?: string; response?: string; usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number } };
+type CodexSessionState = { sessionId: string; cwd: string; model?: ModelConfig; process: ChildProcess | null; lastResult: string; lastUsage: Usage; succeeded: boolean };
+type CodexEvent = { type?: string; error?: { message?: string }; item?: { type?: string; text?: string; content?: string; message?: string; usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number } }; message?: string; result?: string; response?: string; usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number } };
 
 export class CodexAdapter implements HostAdapter {
   private sessions = new Map<string, CodexSessionState>();
-  private modelConfig: ModelConfig = { id: 'gpt-5-codex', provider: 'openai' };
+  private modelConfig: ModelConfig = { id: '', provider: 'openai' };
   private initialized = false;
   private cwd = process.cwd();
 
@@ -24,7 +25,7 @@ export class CodexAdapter implements HostAdapter {
 
   async createSession(config: SessionConfig): Promise<Session> {
     const sessionId = config.parentID || `codex-session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    this.sessions.set(sessionId, { sessionId, cwd: config.cwd || this.cwd, model: config.model || this.modelConfig, process: null, lastResult: '', lastUsage: { input: 0, output: 0, total: 0 } });
+    this.sessions.set(sessionId, { sessionId, cwd: config.cwd || this.cwd, model: config.model, process: null, lastResult: '', lastUsage: { input: 0, output: 0, total: 0 }, succeeded: false });
     return { id: sessionId, parentID: config.parentID, title: config.title || 'AI-OFFICE Codex Session', cwd: config.cwd || this.cwd, status: 'active', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
   }
 
@@ -37,39 +38,69 @@ export class CodexAdapter implements HostAdapter {
 
   private async runCodexExec(session: CodexSessionState, prompt: string, options?: PromptOptions): Promise<SessionResult> {
     const args = ['exec', '--json', '--sandbox', 'workspace-write'];
+    // Only pin a model the caller chose; otherwise Codex uses its own default.
     const model = session.model?.id || this.modelConfig.id;
     if (model) args.push('--model', model);
     if (options?.systemPrompt) args.push('--config', `developer_instructions=${JSON.stringify(options.systemPrompt)}`);
-    args.push(prompt);
-    const child = spawn('codex', args, { cwd: session.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
-    session.process = child;
-    let stdout = ''; let stderr = '';
-    child.stdout?.on('data', (data: Buffer) => { stdout += data.toString(); });
-    child.stderr?.on('data', (data: Buffer) => { stderr += data.toString(); });
+    // `--` stops a prompt that starts with `-` from being parsed as a flag.
+    args.push('--', prompt);
+    session.succeeded = false;
+    session.lastResult = '';
+    session.lastUsage = { input: 0, output: 0, total: 0 };
+    const failed = (error: string): SessionResult => ({ text: session.lastResult, status: 'failed', error, usage: session.lastUsage });
     try {
-      const [exitCode] = await Promise.race([once(child, 'close'), once(child, 'error').then(([error]) => { throw error; })]);
-      const parsed = this.parseJsonl(stdout);
-      session.lastResult = parsed.text || stdout.trim();
+      const { command, prefixArgs } = resolveCodexCommand();
+      const child = spawn(command, [...prefixArgs, ...args], { cwd: session.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+      session.process = child;
+      const stdout: Buffer[] = []; const stderr: Buffer[] = [];
+      child.stdout?.on('data', (data: Buffer) => { stdout.push(data); });
+      child.stderr?.on('data', (data: Buffer) => { stderr.push(data); });
+      // `once` also rejects if the child emits `error` (e.g. the binary is missing).
+      const [exitCode] = await once(child, 'close');
+      const output = Buffer.concat(stdout).toString('utf-8');
+      const errorOutput = Buffer.concat(stderr).toString('utf-8').trim();
+      const parsed = this.parseJsonl(output);
+      session.lastResult = parsed.text || output.trim();
       session.lastUsage = parsed.usage;
-      if (exitCode !== 0) return { text: session.lastResult, status: 'failed', error: stderr || `codex exec exited with code ${exitCode}`, usage: session.lastUsage };
+      // A bare `error` event can precede a retry, so it only counts without `turn.completed`.
+      const failure = parsed.turnFailed
+        || (exitCode !== 0 ? parsed.error || errorOutput || `codex exec exited with code ${exitCode}` : '')
+        || (!parsed.completed && (parsed.error || (!parsed.text && 'codex exec produced no agent message')));
+      if (failure) {
+        const outsideGit = /skip-git-repo-check|not inside a trusted directory/i.test(`${errorOutput} ${failure}`);
+        return failed(outsideGit ? `Codex only runs inside a Git repository: ${session.cwd} is not one (run \`git init\` there). ${failure}` : failure);
+      }
+      session.succeeded = true;
       return { text: session.lastResult, status: 'active', usage: session.lastUsage };
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return failed(err.code === 'ENOENT'
+        ? `Could not start Codex: the \`codex\` CLI is not on PATH, or the working directory ${session.cwd} does not exist (${err.message})`
+        : `Could not start Codex: ${err.message}`);
     } finally { session.process = null; }
   }
 
-  private parseJsonl(output: string): { text: string; usage: Usage } {
+  private parseJsonl(output: string): { text: string; usage: Usage; completed: boolean; turnFailed: string; error: string } {
     const texts: string[] = []; const usage: Usage = { input: 0, output: 0, total: 0 };
+    let completed = false; let turnFailed = ''; let error = '';
     for (const line of output.split(/\r?\n/)) {
       if (!line.trim()) continue;
       try {
         const event = JSON.parse(line) as CodexEvent;
-        const text = event.item?.text || event.item?.content || event.item?.message || event.result || event.response || event.message;
+        if (event.type === 'turn.completed') completed = true;
+        if (event.type === 'turn.failed') { turnFailed = event.error?.message || 'Codex turn failed'; continue; }
+        if (event.type === 'error') { error = event.message || 'Codex reported an error'; continue; }
+        // Reasoning, command and error items are not the agent's answer.
+        const itemType = event.item?.type;
+        const isAnswer = !itemType || itemType === 'agent_message' || itemType === 'assistant_message';
+        const text = (isAnswer ? event.item?.text || event.item?.content || event.item?.message : undefined) || event.result || event.response || event.message;
         if (typeof text === 'string') texts.push(text);
         const reported = event.item?.usage || event.usage;
         if (reported) { usage.input += reported.input_tokens || 0; usage.output += reported.output_tokens || 0; usage.total += reported.total_tokens || 0; }
       } catch { /* preserve only structured JSONL events */ }
     }
     if (usage.total === 0) usage.total = usage.input + usage.output;
-    return { text: texts.at(-1) || '', usage };
+    return { text: texts.at(-1) || '', usage, completed, turnFailed, error };
   }
 
   getAvailableTools(): Tool[] { return ['read', 'write', 'edit', 'bash', 'glob', 'grep', 'list'].map(name => ({ name, description: `${name} through Codex`, inputSchema: { type: 'object' }, available: true })); }
@@ -77,11 +108,11 @@ export class CodexAdapter implements HostAdapter {
 
   async spawnSubagent(config: SubagentConfig): Promise<Subagent> {
     const subagentId = `codex-subagent-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    await this.createSession({ title: config.name, cwd: config.cwd || this.cwd, model: config.model, parentID: subagentId });
-    if (config.prompt) await this.promptSession(subagentId, config.prompt);
+    this.sessions.set(subagentId, { sessionId: subagentId, cwd: config.cwd || this.cwd, model: config.model, process: null, lastResult: '', lastUsage: { input: 0, output: 0, total: 0 }, succeeded: false });
+    if (config.prompt) await this.promptSession(subagentId, config.prompt, { systemPrompt: config.systemPrompt });
     return { sessionId: subagentId, name: config.name, status: 'starting', createdAt: new Date().toISOString() };
   }
-  async getSubagentResult(subagentId: string): Promise<SubagentResult> { const sub = this.sessions.get(subagentId); return { sessionId: subagentId, result: sub?.lastResult || '', success: Boolean(sub), completedAt: new Date().toISOString(), usage: sub?.lastUsage || { input: 0, output: 0, total: 0 } }; }
+  async getSubagentResult(subagentId: string): Promise<SubagentResult> { const sub = this.sessions.get(subagentId); return { sessionId: subagentId, result: sub?.lastResult || '', success: sub?.succeeded ?? false, completedAt: new Date().toISOString(), usage: sub?.lastUsage || { input: 0, output: 0, total: 0 } }; }
   getModel(): ModelConfig { return this.modelConfig; }
   setModel(model: ModelConfig): void { this.modelConfig = model; }
   async shutdown(): Promise<void> { for (const session of this.sessions.values()) session.process?.kill(); this.sessions.clear(); this.initialized = false; }

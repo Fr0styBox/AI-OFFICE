@@ -1,68 +1,48 @@
-# Threat Model — AI-OFFICE
+# Threat model: AI-OFFICE
 
 ## Assets
-- Project source code & config (read/write via agents)
-- AI-OFFICE state (`.oficina/` — cards, roster, leases, bus, artifacts)
-- Host sessions/threads (OpenCode, Claude Code, Codex, Antigravity)
-- npm packages (publish via OIDC)
-- GitHub repository (CI/CD, issues, releases)
+- Project source code and configuration (written by the host's agents)
+- AI-OFFICE state (`.oficina/`: cards, roster, leases, bus, artifacts)
+- Host sessions (OpenCode, Claude Code, Codex, Antigravity)
+- npm packages and the GitHub repository
 
-## Trust Boundaries
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    User / Administrator                     │
-│  (Trusted: defines objectives, approves releases)           │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│                      AI-OFFICE Core                         │
-│  (Office, Factory, State, Cards, Gates, Bus, Roster,       │
-│   Leases, Tools, Sandbox, Process Helper)                   │
-│  Trusted: enforces scope, gates, evidence, idempotency      │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ HostAdapter Interface
-           ┌───────────────┼───────────────┐
-           ▼               ▼               ▼
-    ┌─────────────┐ ┌─────────────┐ ┌─────────────┐
-    │  OpenCode   │ │ Claude Code │ │   Codex     │
-    │  Adapter    │ │  Adapter    │ │  Adapter    │
-    │  (Stable)   │ │   (Beta)    │ │   (Beta)    │
-    └─────────────┘ └─────────────┘ └─────────────┘
-           ▼               ▼               ▼
-    ┌─────────────┐ ┌─────────────┐ ┌─────────────┐
-    │ OpenCode    │ │ Claude Code │ │   Codex     │
-    │  Host       │ │   Host      │ │   Host      │
-    │  (External) │ │  (External) │ │ (External)  │
-    └─────────────┘ └─────────────┘ └─────────────┘
-```
+## Trust boundaries
 
-## Threat Actors
+The user sets objectives and approves releases. AI-OFFICE runs inside, or next to, a host that it does not control. The host binary, the model and the project's own test scripts are outside AI-OFFICE's control.
+
+| Host | Controls AI-OFFICE adds |
+|---|---|
+| OpenCode | Card scope checks, tripwire, gates, evidence, review by a second agent |
+| Claude Code | Subagent limits and a test gate, only during `/ai-office:run` |
+| Codex | None (context only) |
+| Antigravity | A stop check on existing `.oficina` state; not verified in a real host |
+
+## Threat actors
 | Actor | Motivation | Capability |
 |-------|------------|------------|
 | Malicious host binary | Supply chain | Full host control |
-| Compromised agent (prompt injection) | Data exfil, sabotage | Agent's declared scope |
-| Malicious npm package | Dependency confusion | Post-install scripts |
+| Prompt-injected agent | Data exfiltration, sabotage | Whatever the host lets it do |
+| Malicious npm package | Dependency confusion | Install scripts |
 | CI/CD compromise | Credential theft | GitHub Actions secrets |
-| Insider (admin) | Sabotage | Full repo access |
+| Insider with admin access | Sabotage | Full repository access |
 
-## Scenarios & Controls
+## Scenarios and controls
 
-| # | Scenario | Impact | Control |
-|---|----------|--------|---------|
-| 1 | Agent writes outside declared scope | Code corruption, secret theft | **Central sandbox** (canonicalization + physical symlinks + fail-closed) |
-| 2 | Two agents write same file concurrently | Data corruption, lost updates | **Leases** (exclusive per card) + **Tripwire** (detect unexpected changes) |
-| 3 | Worker hangs / never completes | Resource exhaustion, stalled cards | **Timeouts** (process helper), **Reconciliation** (auto-repair orphan leases/cards) |
-| 4 | False success (exit≠0 reported as success) | Broken code deployed | **Success derivation**: ONLY `status=completed AND exitCode=0 AND validOutput` |
-| 5 | Corrupted state (`.oficina/`) | Incorrect routing, lost work | **Reconciliation** (validates state vs artifacts vs filesystem), **Atomic writes** |
-| 6 | Duplicate event processing | Double task creation, double evidence | **Idempotency**: eventId deduplication in bus/queue |
-| 7 | Secrets in logs/output | Credential leakage | **Process helper**: secret redaction (API keys, tokens, passwords) |
-| 8 | Host binary compromised | Full bypass of AI-OFFICE controls | **OS-level sandbox required** — gates verify results, NOT substitute for sandbox |
-| 9 | Malicious npm dependency | Post-install compromise | **No `shell:true`**, **lockfile integrity**, **OIDC publish** |
-| 10 | Prompt injection in agent | Scope bypass, data exfil | **Scope enforcement at sandbox level** (not prompt-based), **No self-review** |
+| # | Scenario | Control | Limits |
+|---|----------|---------|--------|
+| 1 | Agent writes outside its card scope | OpenCode: path canonicalization and symlink checks block the write | Only sessions bound to a card. Unparseable shell writes are logged, not blocked. Other hosts: none |
+| 2 | Two agents work the same card | Exclusive lease per card; tripwire reports out-of-scope changes | OpenCode engine only. The tripwire does not revert |
+| 3 | Worker hangs | Lease expiry; circuit breaker on repeated gate failures; 10 minute timeout per gate command (9 in Claude Code) | No general timeout on worker sessions |
+| 4 | Model claims success without proof | OpenCode: gate, evidence and an approved review. Claude Code: test command must exit 0 | A weak or modified test script still passes |
+| 5 | Corrupted state | Atomic writes and file locks | `reconcile` (`recovery.ts`) exists but nothing calls it automatically |
+| 6 | Duplicate bus message | Optional idempotency key on messages | Not a general event deduplication |
+| 7 | Secrets in logs | Secret-scan findings are redacted | Command output is stored unredacted in `gates.md` and `gate.log` |
+| 8 | Compromised host binary | None | Use an OS-level sandbox |
+| 9 | Malicious npm dependency | Committed lockfile, `npm audit --omit=dev` in CI | Release 5.3.0 was published manually, without provenance |
+| 10 | Prompt injection | OpenCode: scope is enforced in code, not in the prompt; the reviewer id cannot equal the owner's | The engine does not prove that a second agent wrote the review: the coordinator session can file it |
 
-## Critical Clarification
-**Gates verify results. They do NOT substitute for an OS-level sandbox.**
-- AI-OFFICE scope/tripwire gates run *inside* the host process
-- A compromised host binary or kernel exploit bypasses all AI-OFFICE controls
-- For high-security environments: run hosts in containers/VMs with seccomp, gVisor, or Firecracker
+## Gate commands run with your privileges
+
+Gates execute the project's own `build`, `typecheck`, `lint` and `test` scripts, and Claude Code's `--gate` runs through a shell. Do not run them on a repository you do not trust.
+
+**Gates are not a sandbox.** For high-security work, run the host in a container or VM.

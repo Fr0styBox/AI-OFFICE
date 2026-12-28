@@ -1,11 +1,11 @@
 # Docs en Markdown
 
-Cuándo aplica: el repo/isor manuales usa Markdown, sin build step.
+Cuándo aplica: el repo mantiene sus manuales en Markdown, sin build step.
 
 Reglas operativas:
-- Todas las docs viven en `docs/` y se referencian desde el README índice.
-- Fechas y versiones siempre actuales; nada de "456 tests" si hoy son 490. El resto de los datos volátiles vive en `docs:sync` o en archivos `catalog-facts.json`.
+- Seguí la estructura de docs del repo; lo nuevo se enlaza desde el README.
+- Fechas y versiones siempre actuales; no escribas cifras que no verificaste; si el repo genera datos volátiles con un script, usalo.
 - Enlaces relativos al repo; paths con `/` (nunca backslashes) para portabilidad.
 - Snippets de código tienen lengua especificada; bloques de salida de terminal son verbatim.
-- Una regla por línea en la medida de lo posible: Grepa/Diffeaable.
+- Una regla por línea en la medida de lo posible: grepeable y diffeable.
 - Sin contenido histórico muerto: archivar o borrar, nunca "duplicado y viejo".

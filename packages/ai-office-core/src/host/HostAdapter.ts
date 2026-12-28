@@ -524,15 +524,35 @@ export function assertCapability(
   capability: keyof AdapterCapabilities,
   method: string
 ): void {
-  const ctor = adapter.constructor as HostAdapterConstructor;
-  const caps = ctor?.capabilities;
-  if (!caps || !caps[capability]) {
+  if (!hasCapability(adapter, capability)) {
     throw new NotImplementedError(method, capability);
   }
 }
 
+/** Method that backs each capability, for adapters without a static declaration. */
+const CAPABILITY_METHODS: Record<keyof AdapterCapabilities, keyof HostAdapter> = {
+  canCreateSession: 'createSession',
+  canPromptSession: 'promptSession',
+  canListTools: 'getAvailableTools',
+  canCheckScope: 'checkScope',
+  canSpawnSubagents: 'spawnSubagent',
+  canGetSubagentResult: 'getSubagentResult',
+  canGetModel: 'getModel',
+  canSetModel: 'setModel',
+  canInitialize: 'initialize',
+  canShutdown: 'shutdown',
+  canReadFiles: 'readFile',
+  canWriteFiles: 'writeFile',
+  canExecCommand: 'execCommand',
+  canWatchFiles: 'watchFiles',
+  canGetMetrics: 'getMetrics',
+  canBroadcast: 'broadcast',
+};
+
 /**
  * Checks if an adapter supports a capability.
+ * A static `capabilities` declaration wins; without one, the capability is
+ * derived from whether the adapter implements the backing method.
  */
 export function hasCapability(
   adapter: HostAdapter,
@@ -540,7 +560,8 @@ export function hasCapability(
 ): boolean {
   const ctor = adapter.constructor as HostAdapterConstructor;
   const caps = ctor?.capabilities;
-  return !!caps?.[capability];
+  if (caps) return !!caps[capability];
+  return typeof adapter[CAPABILITY_METHODS[capability]] === 'function';
 }
 
 /**
@@ -548,7 +569,12 @@ export function hasCapability(
  */
 export function getCapabilities(adapter: HostAdapter): AdapterCapabilities {
   const ctor = adapter.constructor as HostAdapterConstructor;
-  return ctor?.capabilities ?? DEFAULT_CAPABILITIES;
+  if (ctor?.capabilities) return ctor.capabilities;
+  const derived = { ...DEFAULT_CAPABILITIES };
+  for (const key of Object.keys(CAPABILITY_METHODS) as Array<keyof AdapterCapabilities>) {
+    derived[key] = hasCapability(adapter, key);
+  }
+  return derived;
 }
 
 // Re-export PlatformCapabilities and getPlatformCapabilities from PlatformType

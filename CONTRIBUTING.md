@@ -39,7 +39,7 @@ packages/
 | **Host tester** | Run Codex or Antigravity for real and tell us what breaks | [Compatibility](docs/COMPATIBILITY.md) |
 | **Gatekeeper** | Make the Claude Code gate smarter | `packages/ai-office-host-claudecode/hooks/office.mjs` |
 | **Storyteller** | Make the docs clearer than we did | `README.md` |
-| **Bug hunter** | Break an agent limit and write the failing test | `tests/hooks.test.ts` |
+| **Bug hunter** | Break an agent limit and write the failing test | `packages/ai-office-host-claudecode/tests/hooks.test.ts` |
 
 No Codex or Antigravity on our side yet. If you have them, your report is worth more than code.
 

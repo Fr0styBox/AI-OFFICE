@@ -211,6 +211,8 @@ export interface Card {
   helpRequests: string[]
   /** CuÃƒÂ¡ntos saltos lleva la cadena de ayuda de esta card. */
   helpHops: number
+  /** Review aprobado de la entrega actual. Se borra al re-entregar o rechazar. */
+  approval?: { by: string; at: string }
   /** Historial de fallos del circuit breaker (aditivo, opcional). */
   failureHistory?: Array<{ fingerprint: string; message: string; at: string }>
   /** Timestamp de ÃƒÂºltima actualizaciÃƒÂ³n. */

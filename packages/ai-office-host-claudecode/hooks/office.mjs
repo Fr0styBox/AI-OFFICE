@@ -18,20 +18,25 @@ export function parseFlags(prompt) {
   const patterns = [
     ['maxAgents', /^--max-?agents(?:\s*=\s*|\s*)(\d+)(?=\s|$)/i],
     ['maxTotal', /^--max-?total(?:\s*=\s*|\s*)(\d+)(?=\s|$)/i],
-    ['gate', /^--gate(?:\s*=\s*|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/i],
+    // Quoted values may use straight or smart quotes; \" is a literal quote inside "...".
+    ['gate', /^--gate(?:\s*=\s*|\s+)(?:"((?:\\.|[^"\\])+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’|([^\s"'“”‘’]\S*))(?=\s|$)/i],
   ];
   for (let matched = true; matched; ) {
     matched = false;
     for (const [name, pattern] of patterns) {
       const m = pattern.exec(rest);
       if (!m) continue;
-      const value = m[1] ?? m[2] ?? m[3];
+      const value = m[1]?.replace(/\\"/g, '"') ?? m[2] ?? m[3] ?? m[4] ?? m[5];
       flags[name] = name === 'gate' ? value : Number(value);
       rest = rest.slice(m[0].length).trim();
       matched = true;
     }
   }
-  if (rest.startsWith('--')) flags.error = `Unknown or incomplete flag: ${rest.split(/\s+/)[0]}`;
+  if (/^--gate(?![\w-])/i.test(rest)) {
+    flags.error = 'Cannot read --gate. Use --gate "<cmd>" with matching quotes, and write a quote inside it as \\".';
+  } else if (rest.startsWith('--')) {
+    flags.error = `Unknown or incomplete flag: ${rest.split(/\s+/)[0]}`;
+  }
   return flags;
 }
 
@@ -123,6 +128,8 @@ export function handle(input) {
   if (!load(id)?.active) return {};
 
   if (event === 'Stop') {
+    // A background subagent is still working: Claude stops again when it reports back.
+    if (input.background_tasks?.some((task) => task.type === 'subagent')) return {};
     const state = load(id);
     const gate = runGate(state);
     const file = writeEvidence(id, state, gate);
@@ -144,25 +151,30 @@ export function handle(input) {
 
   return withLock(id, () => {
     const state = load(id);
-    state.pending = state.pending.filter((t) => Date.now() - t < PENDING_TTL_MS);
+    // A pending call holds a slot for PENDING_TTL_MS only: a call the user denies never
+    // starts and sends no hook. It is kept after that, so a late approval is still counted.
+    const fresh = (p) => Date.now() - p.at < PENDING_TTL_MS;
+    const waiting = state.pending.filter(fresh).length;
     let result = {};
     if (event === 'PreToolUse' && SPAWN_TOOLS.has(input.tool_name)) {
-      const busy = state.running.length + state.pending.length;
+      const busy = state.running.length + waiting;
+      const used = state.total + waiting;
       if (busy >= state.maxAgents) {
         result = deny(`AI-OFFICE strict limit: ${busy}/${state.maxAgents} subagents running. Wait for one to finish or do the work yourself.`);
-      } else if (state.maxTotal !== null && state.total >= state.maxTotal) {
-        result = deny(`AI-OFFICE strict limit: ${state.total}/${state.maxTotal} subagents used in this run. Do the work yourself.`);
+      } else if (state.maxTotal !== null && used >= state.maxTotal) {
+        result = deny(`AI-OFFICE strict limit: ${used}/${state.maxTotal} subagents used in this run. Do the work yourself.`);
       } else {
-        state.pending.push(Date.now());
-        state.total += 1;
+        state.pending.push({ id: input.tool_use_id ?? null, at: Date.now() });
       }
     } else if (event === 'SubagentStart' && state.pending.length) {
-      state.pending.shift();
+      state.pending.splice(Math.max(0, state.pending.findIndex(fresh)), 1);
       state.running.push(input.agent_id);
+      state.total += 1;
     } else if (event === 'SubagentStop') {
       state.running = state.running.filter((a) => a !== input.agent_id);
-    } else if (event === 'PostToolUseFailure' && SPAWN_TOOLS.has(input.tool_name)) {
-      state.pending.shift();
+    } else if ((event === 'PostToolUseFailure' || event === 'PermissionDenied') && SPAWN_TOOLS.has(input.tool_name)) {
+      const index = state.pending.findIndex((p) => p.id === (input.tool_use_id ?? null));
+      if (index >= 0) state.pending.splice(index, 1);
     }
     save(id, state);
     return result;

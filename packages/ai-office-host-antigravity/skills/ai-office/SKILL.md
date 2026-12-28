@@ -15,10 +15,10 @@ not use `~/.gemini/commands`.
 
 ## Steps
 
-1. Read the card under `.oficina/artifacts/<card-id>/card.md`.
+1. Read the card under `cards` in `.oficina/state.json`. If it is not there, say so and stop.
 2. Plan the work as an ordered checklist of verifiable slices.
 3. Execute each slice with the native Antigravity tools.
-4. Delegate independent slices to the `reviewer` subagent.
+4. Ask the read-only `reviewer` subagent to review the finished work.
 5. Record real command output as evidence; never claim success without it.
 6. Stop at the gate: do not self-approve a card.
 

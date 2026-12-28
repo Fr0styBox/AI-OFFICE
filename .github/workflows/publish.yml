@@ -1,15 +1,16 @@
 # Publicación a npm, cerrada a maldades:
 #
-#   1. Solo el owner puede dispararla (environment "npm" protegido en la repo,
-#      con revisión manual obligatoria — ver docs/SEGURIDAD-REPO.md).
-#   2. Sin token de larga vida: autenticación OIDC de GitHub Actions
-#      (`id-token: write`) → npm valida la procedencia y firma los artefactos.
-#   3. `prepublishOnly` vuelve a correr typecheck + tests + build.
+#   1. La dispara quien tiene permiso de escritura. El job usa el environment
+#      "npm", que hoy NO tiene reglas de protección ni revisión manual.
+#   2. Autenticación: pide OIDC (`id-token: write`) y además inyecta el secret
+#      NPM_TOKEN. 5.3.0 se publicó a mano y no tiene provenance.
+#   3. Antes de publicar, el job corre typecheck + docs:check + test (ningún
+#      paquete define `prepublishOnly`).
 #   4. Concurrency: aunque se dispare dos veces, solo una publicación corre.
 #   5. NO se publica desde la raíz: la raíz es `private: true`. Se publica
 #      cada workspace público, enumerado explícitamente en la matriz de abajo.
 #   6. Un job previo OBLIGATORIO (`preflight`, del que depende `publish` vía
-#      `needs`) empaqueta los 9 workspaces, los instala en un consumidor vacío
+#      `needs`) empaqueta los 6 workspaces, los instala en un consumidor vacío
 #      con Node 22 y corre `ai-office --version` + `ai-office install
 #      --platform antigravity`, verificando que los scripts del plugin existan.
 #      Si el consumidor no puede instalar/usar los tarballs, NO se publica nada.
@@ -90,7 +91,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Verificaciones (prepublishOnly los vuelve a correr igual)
+      - name: Verificaciones
         run: |
           npm run typecheck
           npm run docs:check
@@ -128,7 +129,7 @@ jobs:
         #   1. Trusted publishing (OIDC) — RECOMENDADO. En npmjs.com, cada
         #      paquete → Settings → Trusted publishing, se configura:
         #        Provider: GitHub Actions
-        #        Repository: SOCRAMbt/ai-office
+        #        Repository: SOCRAMbt/AI-OFFICE
         #        Workflow file: .github/workflows/publish.yml
         #        Environment: npm
         #      Con esto, npm valida el token OIDC de la corrida (este workflow

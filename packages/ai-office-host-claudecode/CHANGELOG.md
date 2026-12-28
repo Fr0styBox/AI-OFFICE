@@ -1,6 +1,33 @@
 # ai-office-host-claudecode
 
-## 5.2.0
+## Unreleased
+
+Not published to npm yet: 5.3.0 does not contain these changes.
+
+### Fixed
+- `--gate` accepts smart quotes and escaped quotes, and reports a gate it cannot read.
+- The gate waits while a background subagent is still running.
+- `--maxtotal` counts subagents that actually started, a failed or hook-denied call frees its slot at once, and a call you deny at the prompt frees it after 60 seconds.
+- The skill pointed to a `card.md` file that the engine never writes. It now points to `.oficina/state.json`.
+
+## 5.3.0 - 2026-12-28
+
+### Added
+- `/ai-office:run` with `--maxagents`, `--maxtotal` and `--gate`, enforced by hooks.
+- Install with `claude plugin marketplace add SOCRAMbt/AI-OFFICE`.
+
+### Fixed
+- The plugin ran a hook relative to the user's folder, which failed in every project.
+- A plain `/run` command no longer starts an AI-OFFICE run.
+
+### Removed
+- The `/office` command and the session-start hook.
+
+Earlier 5.0.x releases are described in the [root changelog](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CHANGELOG.md).
+
+## 5.2.0 (never published to npm)
+
+Historical entry. Its host verification table overstated what had been tested; see each package README for the current status.
 
 ### Minor Changes
 

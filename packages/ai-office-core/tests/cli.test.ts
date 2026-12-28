@@ -78,30 +78,6 @@ describe("CLI", () => {
     expect(stdout).toContain("Tablero")
   })
 
-  it("install copia skill, agentes y comando", async () => {
-    const target = path.join(tmp, "opencode")
-    const { stdout, code } = await cli(["install", "--platform", "opencode", "--target", target, "--json"])
-    expect(code).toBe(0)
-    const payload = JSON.parse(stdout)
-    expect(payload.ok).toBe(true)
-    expect(payload.skipped).toHaveLength(0)
-
-    expect(await fs.stat(path.join(target, "skills", "oficina", "SKILL.md"))).toBeTruthy()
-    expect(await fs.stat(path.join(target, "commands", "oficina.md"))).toBeTruthy()
-    expect(await fs.stat(path.join(target, "plugins", "oficina.js"))).toBeTruthy()
-
-    const agents = await fs.readdir(path.join(target, "agents"))
-    expect(agents.filter((a) => a.startsWith("oficina-")).length).toBeGreaterThanOrEqual(6)
-  })
-
-  it("install es idempotente", async () => {
-    const target = path.join(tmp, "opencode")
-    await cli(["install", "--target", target, "--json"])
-    const second = await cli(["install", "--target", target, "--json"])
-    expect(second.code).toBe(0)
-    expect(JSON.parse(second.stdout).ok).toBe(true)
-  })
-
   it("reset pide confirmación sin --force", async () => {
     await cli(["init", "objetivo", "--directory", tmp, "--json"])
     const { stdout, code } = await cli(["reset", "--directory", tmp])

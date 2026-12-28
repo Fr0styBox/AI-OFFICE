@@ -32,6 +32,7 @@ import fs from "node:fs/promises"
 import type { Dirent } from "node:fs"
 import path from "node:path"
 import { isSensitive, matchesScope } from "./sandbox.js"
+import { isEngineWrite } from "./fsx.js"
 
 export interface TripwireSnapshot {
   /** Path relativo -> "mtime:size". */
@@ -263,10 +264,23 @@ export class Tripwire {
     try {
       const after = await snapshotTree(this.root, scope, this.options)
       const { changes, incomplete, errors } = diffSnapshots(entry.snapshot, after, scope)
-      return { changes: changes.filter((c) => c.outsideScope), incomplete, errors, armFailed: false }
+      const foreign = changes.filter(
+        (c) => c.outsideScope && !this.isEngineChange(c.path, after.files.get(c.path)),
+      )
+      return { changes: foreign, incomplete, errors, armFailed: false }
     } catch (err) {
       return { changes: [], incomplete: true, errors: [String(err)], armFailed: false }
     }
+  }
+
+  /**
+   * Escrituras del propio motor en `.oficina/`: locks, temporales y el bus
+   * (append-only), más todo archivo que siga tal como el motor lo dejó.
+   */
+  private isEngineChange(relative: string, signature: string | undefined): boolean {
+    if (!relative.startsWith(".oficina/")) return false
+    if (/^\.oficina\/(bus|inbox)\/|\.tmp$|\.locks?(\/|$)/.test(relative)) return true
+    return signature !== undefined && isEngineWrite(path.join(this.root, relative), signature)
   }
 
   /** Libera las fotos que nunca se compararon, usando maxAge para antigüedad. */

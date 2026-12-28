@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain ESM hook script without types
 import { handle, parseFlags } from '../hooks/office.mjs';
 
@@ -27,6 +27,22 @@ describe('parseFlags', () => {
   it('ignores flags mentioned inside the task', () => {
     expect(parseFlags('/ai-office:run document --maxagents 9').maxAgents).toBe(2);
   });
+  it.each([
+    ['--gate "node -e \\"process.exit(0)\\""', 'node -e "process.exit(0)"'],
+    ['--gate "C:\\tools\\check.cmd"', 'C:\\tools\\check.cmd'],
+    ['--gate \u201cnpm run check\u201d', 'npm run check'],
+    ['--gate=\u2018npm run check\u2019', 'npm run check'],
+  ])('reads the quoted gate in %s', (flag, gate) => {
+    const flags = parseFlags(`/ai-office:run ${flag} task`);
+    expect(flags.error).toBeUndefined();
+    expect(flags.gate).toBe(gate);
+  });
+  it.each(['--gate "npm test task', '--gate "npm"test task', '--gate \u201cnpm test" task', '--gate "" task'])(
+    'rejects the unreadable gate in %s',
+    (flag) => {
+      expect(parseFlags(`/ai-office:run ${flag}`).error).toContain('--gate');
+    },
+  );
   it('reports unknown flags', () => {
     expect(parseFlags('/ai-office:run --maxagent x').error).toContain('--maxagent');
   });
@@ -56,7 +72,53 @@ describe('agent limits', () => {
   });
 });
 
+describe('denied agent calls', () => {
+  const call = (id: string) => event('PreToolUse', { tool_name: 'Agent', tool_use_id: id });
+
+  it('frees the slot and the budget on PermissionDenied', () => {
+    start('--maxagents 1 --maxtotal 1');
+    call('t1');
+    event('PermissionDenied', { tool_name: 'Agent', tool_use_id: 't1' });
+    expect(denied(call('t2'))).toBe(false);
+  });
+  it('does not charge the budget for a call that never started an agent', () => {
+    vi.useFakeTimers();
+    try {
+      start('--maxtotal 1');
+      call('t1');
+      vi.advanceTimersByTime(61_000);
+      expect(denied(call('t2'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('still charges an agent approved after a long wait', () => {
+    vi.useFakeTimers();
+    try {
+      start('--maxtotal 1');
+      call('t1');
+      vi.advanceTimersByTime(61_000);
+      event('SubagentStart', { agent_id: 'a' });
+      event('SubagentStop', { agent_id: 'a' });
+      expect(denied(call('t2'))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('registers the PermissionDenied hook', () => {
+    const { hooks } = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
+    expect(hooks.PermissionDenied).toBeDefined();
+  });
+});
+
 describe('gate', () => {
+  it('does not run while a background subagent is in flight', () => {
+    start('--gate "node -e process.exit(1)"');
+    const background_tasks = [{ id: 'a1', type: 'subagent', status: 'running', description: 'x' }];
+    expect(event('Stop', { background_tasks })).toEqual({});
+    expect(event('Stop', { background_tasks: [{ id: 's', type: 'shell', status: 'running' }] }).exitCode).toBe(2);
+    expect(event('Stop', { background_tasks: [] }).stderr).toContain('2/3');
+  });
   it('blocks on failure, then releases as not verified', () => {
     start('--gate "node -e process.exit(1)"');
     expect(event('Stop').exitCode).toBe(2);

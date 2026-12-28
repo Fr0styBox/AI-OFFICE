@@ -100,9 +100,9 @@ describe("Transitive Dependencies Audit (CRIT-02)", () => {
   it("should document devDependencies exceptions in SECURITY.md", () => {
     const securityMd = readFileSync(resolve(projectRoot, "SECURITY.md"), "utf8")
     
-    // Should document known exceptions for devDependencies (in Spanish)
+    // Should document known exceptions for devDependencies (SECURITY.md is in English)
     // Case-insensitive match for the key phrases
-    expect(securityMd.toLowerCase()).toContain("dependencias de desarrollo")
-    expect(securityMd.toLowerCase()).toContain("riesgo residual conocido")
+    expect(securityMd.toLowerCase()).toContain("## development dependencies")
+    expect(securityMd.toLowerCase()).toContain("advisories do not block a build")
   })
 })

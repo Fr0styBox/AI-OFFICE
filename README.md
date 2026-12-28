@@ -24,7 +24,9 @@ Open a new session and type `/ai-office:run fix the failing test`.
 
 <p align="center"><img src="docs/assets/demo.gif" width="900" alt="A real session: the gate fails, Claude fixes the bug, the gate passes"><br><sub>A real Claude Code session, replayed and abridged.</sub></p>
 
-> **Status:** Claude Code is verified in a live session. OpenCode loads; a full run is not verified yet. Codex and Antigravity are beta.
+> **Status:** Claude Code was verified in a live session (2.1.358); later fixes have automated checks only. In OpenCode (2.6.7) the plugin loads and spawns a subagent; a full card close with a real model is not verified yet. Codex and Antigravity are beta.
+
+> **npm 5.3.0 is behind this repository.** This README describes `main`. In the published 5.3.0 packages, a run with a bound worker cannot close, a card can reach done without review, OpenCode never spawns subagents, `ai-office run` fails on every host, the Codex and Antigravity adapters are broken, and the Codex installer can overwrite an existing `marketplace.json` (back it up first). The fixes are not released yet; see the [changelog](CHANGELOG.md#unreleased). In 5.3.0 the Claude Code hooks also count a denied or unstarted subagent against `--maxtotal`, can run the gate while a background subagent works, and misread `--gate` in smart quotes. `claude plugin marketplace add SOCRAMbt/AI-OFFICE` installs from this repository; `ai-office install --platform claude-code` installs the npm 5.3.0 copy. In 5.3.0, OpenCode `--target <dir>` writes to `<dir>/.config/opencode/`.
 
 <div align="center">
 
@@ -55,7 +57,7 @@ Open a new session and type `/ai-office:run fix the failing test`.
 | Limits parallel agents | ✅ | ✅ | ➖ | ➖ |
 | Task cards, roles, message bus | ➖ | ✅ | ➖ | ➖ |
 | Evidence saved on disk | ✅ | ✅ | ➖ | ➖ |
-| Verified in a live session | ✅ | ➖ loads | ❌ | ❌ |
+| Verified in a live session | ✅ | ➖ loads and spawns | ❌ | ❌ |
 
 ✅ enforced by code · ➖ instructions only or not available · ❌ not yet
 
@@ -88,7 +90,7 @@ Without `--gate`, your `package.json` needs a `test` script, or the run ends **N
 /ai-office:run --maxagents 1 --maxtotal 3 --gate "pytest -q" fix the failing checkout test
 ```
 
-- Nothing runs until you type `/ai-office:run`.
+- Nothing is enforced until you type `/ai-office:run`.
 - After 3 failed gates Claude is released and the run is reported as **NOT VERIFIED**.
 - Evidence: `.oficina/artifacts/cc-<session>/gate.log`.
 - The gate runs your command in your shell. Use it only in projects you trust.
@@ -107,6 +109,8 @@ cd ~/.config/opencode
 npm install ai-office-core ai-office-host-opencode @opencode/plugin
 ```
 
+This installs for every project. Add `--target <dir>` to install into `<dir>/.opencode/` instead, and run `npm install` there.
+
 **Use.** Restart OpenCode and ask in plain words:
 
 ```text
@@ -121,7 +125,8 @@ Limit it to 2 parallel agents.
 | Verify | `oficina_submit` `oficina_evidence` `oficina_gate` `oficina_review` |
 | Watch and stop | `oficina_status` `oficina_board` `oficina_mesa` `oficina_stop` |
 
-- A card cannot close without a passing gate and evidence for each criterion.
+- A card cannot close without a passing gate, evidence for each criterion (`oficina_evidence`) and an approved review filed under a reviewer id other than the owner's: `oficina_submit`, `oficina_review`, `oficina_gate`.
+- If your `test` script only runs assertions, make it print a count such as `1 passed`, or the gate does not count it as a test run.
 - Parallel agents default to 2 (`maxParallelAgents`).
 - State and evidence live in `.oficina/`.
 
@@ -137,9 +142,12 @@ Limit it to 2 parallel agents.
 
 ```bash
 npx ai-office-cli install --platform codex --target ~
+codex plugin add ai-office@local-plugins
 ```
 
-**Use.** Enable the plugin in the Codex plugin browser, write a card in `.oficina/artifacts/<card-id>/card.md`, then ask:
+`--target ~` installs for every project; without it the plugin goes into the current repo. If you already had a `marketplace.json`, use its name instead of `local-plugins`.
+
+**Use.** Cards live in `.oficina/state.json` and are created by the OpenCode tools (`oficina_plan`). Trust the hook in `/hooks`. With a card there, ask:
 
 ```text
 Use the ai-office skill to work card T-01.
@@ -165,7 +173,7 @@ npx ai-office-cli install --platform antigravity
 npx ai-office-cli install --platform antigravity --target ~
 ```
 
-**Use.** Write a card in `.oficina/artifacts/<card-id>/card.md`, then ask:
+**Use.** Cards live in `.oficina/state.json` and are created by the OpenCode tools (`oficina_plan`). With a card there, ask:
 
 ```text
 Use the ai-office skill to work card T-01.
@@ -176,6 +184,15 @@ You get a skill, rules, and a `reviewer` subagent. A stop hook ships too, but it
 **Uninstall**: delete the `ai-office` folder in `.agents/plugins/` or `~/.gemini/config/plugins/`.
 
 ---
+
+## Command line
+
+| Command | What it does |
+|:---|:---|
+| `ai-office install --platform <name> [--target <dir>]` | Installs for one host. `codex` and `antigravity` default to the current repo, `opencode` and `claude-code` to your home. `--target ~` is global. |
+| `ai-office run "<prompt>"` | Sends one prompt to the `claude`, `codex` or `agy` CLI. No gates, no agent limits. Not available for OpenCode. |
+| `ai-office detect` | Reports the host from environment variables in this shell. |
+| `ai-office config` | Lists install locations. |
 
 ## How it works
 
@@ -223,6 +240,8 @@ npm ci && npm run build && npm test
 
 <details>
 <summary>Project facts</summary>
+
+The agent catalog counted below is not bundled. It is read from a separate `agency-agents` checkout in your project or home folder.
 
 <!-- BEGIN GENERATED: facts -->
 | | |

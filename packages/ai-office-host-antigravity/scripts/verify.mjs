@@ -2,32 +2,30 @@
 // AI-OFFICE Stop hook for Antigravity.
 //
 // Runs with cwd = plugin root (e.g. <ws>/.agents/plugins/ai-office or a global
-// install). Reads the Antigravity event JSON on stdin and writes a decision on
-// stdout, then exits 0.
+// install). Reads the Antigravity Stop event JSON on stdin and writes a decision
+// on stdout, then exits 0. Contract: https://antigravity.google/docs/hooks
+//   - `decision: "continue"` keeps the agent working; `reason` is injected as a
+//     system message. Anything else (here `{}`) allows the stop.
 //
 // This is a REAL gate check, not a no-op that fakes a guarantee:
-//   1. Walk up from cwd to locate the workspace `.oficina/state.json`.
+//   1. Look for `.oficina/state.json` from each of the event's `workspacePaths`
+//      upwards (falling back to cwd when the event carries none).
 //   2. If there is NO AI-OFFICE office in scope (global install, unrelated
 //      project), there is nothing to verify -> allow the stop. This keeps the
 //      hook from ever bricking a non-office workspace.
-//   3. If an office IS found, block the stop while the office still has work
-//      that is not verified:
-//        - top-level `pendingGates` is non-empty, OR
-//        - the active card (in_progress / review / rework) has no recorded
-//          result yet.
-//      The block decision carries a human-readable reason so the agent knows
-//      exactly what to finish before stopping.
+//   3. Otherwise keep the agent working while the office has pending gates, a
+//      card in progress or in rework, or a card in review without approval.
 //
-// Contract note: the plugin is validated STRUCTURALLY against the Antigravity
-// plugin docs; the exact `decision: "block"` Stop schema is pending
-// `agy plugin validate --strict` (see README). The shape below mirrors the
-// documented headless-hook convention and degrades safely: if the host ignores
-// an unknown decision field it simply allows the stop.
+// Loop guards: never continue after a user cancel or an error, when the run is
+// halted/paused/blocked, or after repeated continuations.
 
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 
 const MAX_DEPTH = 8;
+/** Highest `executionNum` at which the hook still asks the agent to continue. */
+const MAX_EXECUTIONS = 3;
+const STOPPED_RUN = new Set(['paused', 'blocked', 'escalated', 'abandoned']);
 
 /** Walk up from `start` looking for a directory that contains .oficina/state.json. */
 function findOfficeRoot(start) {
@@ -51,19 +49,45 @@ function blockingReason(state) {
       state.pendingGates.join(', ');
   }
 
-  // 2) An active (non-terminal) card without a recorded result is unverified.
+  // 2) Cards that are still being worked or have not been approved by a reviewer.
   const cards = state.cards && typeof state.cards === 'object' ? state.cards : {};
-  const activeStates = new Set(['in_progress', 'review', 'rework']);
   const unverified = [];
   for (const [id, card] of Object.entries(cards)) {
     if (!card || typeof card !== 'object') continue;
-    if (activeStates.has(card.state) && !card.result) unverified.push(id);
+    // The core records an approval as `result: "APROBADO: <note>"`.
+    const approved = typeof card.result === 'string' && card.result.startsWith('APROBADO');
+    if (card.state === 'in_progress' || card.state === 'rework' || (card.state === 'review' && !approved)) {
+      unverified.push(`${id} (${card.state})`);
+    }
   }
   if (unverified.length > 0) {
-    return `AI-OFFICE: card(s) still active without a verified result: ` +
-      unverified.join(', ') + '. Finish the work and record evidence before stopping.';
+    return `AI-OFFICE: card(s) still unverified: ` +
+      unverified.join(', ') + '. Finish the work, record evidence and get an independent review before stopping.';
   }
 
+  return null;
+}
+
+/** True when asking the agent to continue would loop or override the user. */
+function mustAllowStop(event) {
+  if (event.terminationReason === 'USER_CANCELED' || event.error) return true;
+  if (typeof event.executionNum === 'number') return event.executionNum >= MAX_EXECUTIONS;
+  return event.continuationActive === true;
+}
+
+/** Return the first blocking reason found across the mounted workspaces. */
+function officeReason(event) {
+  const workspaces = Array.isArray(event.workspacePaths)
+    ? event.workspacePaths.filter((p) => typeof p === 'string' && p)
+    : [];
+  for (const start of workspaces.length > 0 ? workspaces : [process.cwd()]) {
+    const officeRoot = findOfficeRoot(start);
+    if (!officeRoot) continue;
+    const state = JSON.parse(readFileSync(path.join(officeRoot, '.oficina', 'state.json'), 'utf-8'));
+    if (state?.halt || STOPPED_RUN.has(state?.status)) continue;
+    const reason = blockingReason(state);
+    if (reason) return reason;
+  }
   return null;
 }
 
@@ -77,17 +101,13 @@ function readStdin() {
 }
 
 function main() {
-  void readStdin().then(() => {
+  void readStdin().then((input) => {
     let decision = {};
     try {
-      const officeRoot = findOfficeRoot(process.cwd());
-      if (officeRoot) {
-        const state = JSON.parse(readFileSync(path.join(officeRoot, '.oficina', 'state.json'), 'utf-8'));
-        const reason = blockingReason(state);
-        if (reason) {
-          // Block: ask the agent to keep working until the office is verified.
-          decision = { decision: 'block', reason };
-        }
+      const event = (input.trim() ? JSON.parse(input) : {}) || {};
+      if (!mustAllowStop(event)) {
+        const reason = officeReason(event);
+        if (reason) decision = { decision: 'continue', reason };
       }
       // No office in scope, or office verified -> {} allows the stop.
     } catch (err) {

@@ -23,6 +23,7 @@ import type {
   ModelConfig,
   InitConfig,
   ExecResult,
+  AdapterCapabilities,
 } from 'ai-office-core/host';
 import {
   Tripwire,
@@ -40,14 +41,30 @@ import {
 } from 'ai-office-core';
 import type { OfficeFactory, Office, Card } from 'ai-office-core';
 import { z } from 'zod';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import nodePath from 'node:path';
 
 // ============================================================================
 // Type Definitions for OpenCode Context
 // ============================================================================
 
+/** OpenCode's `Model.Ref` */
+interface ModelRef {
+  id: string;
+  providerID: string;
+  variant?: string;
+}
+
 /** Minimal interface for OpenCode's session API */
 interface OpenCodeSession {
-  create: (config: { parentID: string; title: string; agent: string; model?: ModelConfig }) => Promise<{ id: string }>;
+  create: (config: {
+    parentID?: string;
+    title: string;
+    agent: string;
+    model?: ModelRef;
+    location?: { directory: string };
+  }) => Promise<{ id: string }>;
   prompt: (config: { sessionID: string; text: string; metadata?: Record<string, unknown> }) => Promise<void>;
   get: (config: { sessionID: string }) => Promise<{ model?: { id: string; providerID: string; variant?: string } } | undefined>;
   synthetic: (config: { sessionID: string; text: string; description: string }) => Promise<void>;
@@ -123,11 +140,59 @@ function toJsonSchema(schema: unknown): Record<string, unknown> {
 
 const WRITE_ACTIONS = new Set(['edit', 'write', 'patch', 'multiedit', 'apply_patch']);
 
+/** `ModelConfig` -> `Model.Ref`. The placeholder id `default` means "not set". */
+function toModelRef(model: ModelConfig | undefined): ModelRef | undefined {
+  if (!model?.id || model.id === 'default' || !model.provider) return undefined;
+  return { id: model.id, providerID: model.provider, ...(model.variant ? { variant: model.variant } : {}) };
+}
+
+// Same markers core's `resolveProjectRoot` uses (it is not exported).
+const ROOT_MARKERS = ['.git', 'package.json', 'pyproject.toml', 'go.mod', 'Cargo.toml', '.oficina'];
+
+/**
+ * Whether the project that contains `dir` already has a run. Never creates
+ * anything: core's `init()` and `loadState()` both create `.oficina/`.
+ */
+function hasRun(dir: string): boolean {
+  let cur = nodePath.resolve(dir);
+  for (;;) {
+    const unsafe = [os.homedir(), nodePath.parse(cur).root].some(
+      (p) => nodePath.resolve(p).toLowerCase() === cur.toLowerCase(),
+    );
+    if (!unsafe && ROOT_MARKERS.some((m) => existsSync(nodePath.join(cur, m)))) {
+      return existsSync(nodePath.join(cur, '.oficina', 'state.json'));
+    }
+    const parent = nodePath.dirname(cur);
+    if (parent === cur) return false;
+    cur = parent;
+  }
+}
+
 // ============================================================================
 // OpenCodeAdapter Implementation
 // ============================================================================
 
 export class OpenCodeAdapter implements HostAdapter {
+  /** Core only calls the methods declared here (`hasCapability`). */
+  static readonly capabilities: AdapterCapabilities = {
+    canCreateSession: true,
+    canPromptSession: true,
+    canListTools: true,
+    canCheckScope: true,
+    canSpawnSubagents: true,
+    canGetSubagentResult: true,
+    canGetModel: true,
+    canSetModel: true,
+    canInitialize: true,
+    canShutdown: true,
+    canReadFiles: true,
+    canWriteFiles: true,
+    canExecCommand: true,
+    canWatchFiles: false,
+    canGetMetrics: false,
+    canBroadcast: false,
+  };
+
   private ctx: OpenCodeContext | null = null;
   private modelConfig: ModelConfig = {
     id: 'default',
@@ -148,6 +213,8 @@ export class OpenCodeAdapter implements HostAdapter {
   private cwd: string = process.cwd();
   private officeFactory: OfficeFactory | null = null;
   private toolsRegistered = false;
+  /** Sessions that planned or dispatched a run in this process. */
+  private coordinators = new Set<string>();
 
   /** Initialize with OpenCode plugin context */
   async initialize(config: InitConfig): Promise<void> {
@@ -191,13 +258,14 @@ export class OpenCodeAdapter implements HostAdapter {
 
     const parentID = config.parentID;
     const title = config.title || 'AI-OFFICE Session';
-    const model = config.model || this.modelConfig;
+    const model = toModelRef(config.model) ?? toModelRef(this.modelConfig);
 
     const session = await this.ctx.session.create({
-      parentID: parentID || '',
+      ...(parentID ? { parentID } : {}),
       title,
       agent: 'general',
-      model,
+      ...(model ? { model } : {}),
+      ...(config.cwd ? { location: { directory: config.cwd } } : {}),
     });
 
     return {
@@ -214,26 +282,19 @@ export class OpenCodeAdapter implements HostAdapter {
   async promptSession(sessionId: string, prompt: string, options?: PromptOptions): Promise<SessionResult> {
     if (!this.ctx) throw new Error('OpenCodeAdapter not initialized with context');
 
-    try {
-      await this.ctx.session.prompt({
-        sessionID: sessionId,
-        text: prompt,
-        metadata: options?.metadata,
-      });
+    // A rejected prompt must reach the caller: core ignores the returned status,
+    // so swallowing it would report a subagent that never received its task.
+    await this.ctx.session.prompt({
+      sessionID: sessionId,
+      text: prompt,
+      metadata: options?.metadata,
+    });
 
-      return {
-        text: '',
-        status: 'active',
-        usage: { input: 0, output: 0, total: 0 },
-      };
-    } catch (error) {
-      return {
-        text: '',
-        status: 'failed',
-        error: String(error),
-        usage: { input: 0, output: 0, total: 0 },
-      };
-    }
+    return {
+      text: '',
+      status: 'active',
+      usage: { input: 0, output: 0, total: 0 },
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -277,6 +338,9 @@ export class OpenCodeAdapter implements HostAdapter {
               agent: toolCtx.agent,
               messageID: toolCtx.messageID,
             });
+            if (name === 'oficina_plan' || name === 'oficina_dispatch') {
+              this.coordinators.add(toolCtx.sessionID);
+            }
             return {
               content: result.output,
               metadata: result.metadata,
@@ -321,28 +385,24 @@ export class OpenCodeAdapter implements HostAdapter {
   async spawnSubagent(config: SubagentConfig): Promise<Subagent> {
     if (!this.ctx) throw new Error('OpenCodeAdapter not initialized with context');
 
-    let modelConfig = config.model;
-    if (!modelConfig && config.parentSessionId) {
+    // Explicit model, else the parent's, else the configured one, else the host default.
+    let model = toModelRef(config.model);
+    if (!model && config.parentSessionId) {
       try {
         const parent = await this.ctx.session.get({ sessionID: config.parentSessionId });
-        const childModel = childModelFrom(parent);
-        if (childModel) {
-          modelConfig = {
-            id: childModel.id,
-            provider: childModel.providerID,
-            variant: childModel.variant,
-          };
-        }
-      } catch {
-        modelConfig = this.modelConfig;
+        model = childModelFrom(parent);
+      } catch (err) {
+        log.debug('could not read the parent model', { error: String(err) });
       }
     }
+    model ??= toModelRef(this.modelConfig);
 
     const child = await this.ctx.session.create({
-      parentID: config.parentSessionId,
+      ...(config.parentSessionId ? { parentID: config.parentSessionId } : {}),
       title: config.description || `AI-OFFICE: ${config.name}`,
       agent: 'general',
-      model: modelConfig,
+      ...(model ? { model } : {}),
+      ...(config.cwd ? { location: { directory: config.cwd } } : {}),
     });
 
     if (config.prompt) {
@@ -406,6 +466,7 @@ export class OpenCodeAdapter implements HostAdapter {
     this.parentCache.clear();
     this.resumes.clear();
     this.lastResume.clear();
+    this.coordinators.clear();
   }
 
   // ---------------------------------------------------------------------------
@@ -555,14 +616,44 @@ export class OpenCodeAdapter implements HostAdapter {
     }
   }
 
+  /** The office and state for `dir`, or undefined when there is no run there. */
+  private async loadRunState(dir: string) {
+    const off = this.officeFactory?.get(dir);
+    if (!off) return undefined;
+    if (!hasRun(dir) && !(off.paths.fallback && existsSync(off.paths.statePath))) return undefined;
+    await off.init();
+    return { off, state: await off.loadState() };
+  }
+
+  /**
+   * Whether an unbound session must not write: it planned the run, or a worker
+   * bound to an unfinished card is still alive.
+   */
+  private async isCoordinatorLocked(sessionID: string): Promise<boolean> {
+    const run = await this.loadRunState(await this.resolveSessionDir(sessionID));
+    if (!run || run.state.status !== 'running' || run.state.halt) return false;
+    const open = (card: Card | undefined) => !!card && !['done', 'cancelled'].includes(card.state);
+    if (!Object.values(run.state.cards).some(open)) return false;
+    if (this.coordinators.has(sessionID)) return true;
+    for (const [worker, binding] of Object.entries(run.state.sessions)) {
+      if (worker === sessionID || !binding.cardId || !open(run.state.cards[binding.cardId])) continue;
+      try {
+        if (await this.ctx?.session.get({ sessionID: worker })) return true;
+      } catch {
+        // the session no longer exists
+      }
+    }
+    return false;
+  }
+
   /** El scope que aplica a una sesion, si tiene (root-aware). */
   async scopeOf(sessionID: string): Promise<{ card: Card; policy: ScopePolicy; projectRoot: string } | undefined> {
     if (!this.officeFactory) return undefined;
     const sidDir = await this.resolveSessionDir(sessionID);
-    const off = this.officeFactory.get(sidDir);
     try {
-      const state = await off.loadState().catch(() => undefined);
-      if (!state) return undefined;
+      const run = await this.loadRunState(sidDir).catch(() => undefined);
+      if (!run) return undefined;
+      const { off, state } = run;
       const result = await resolveScopeCard(state, sessionID, {
         enforce: this.enforceScope,
         resolveParentSession: this.resolveParentSession.bind(this),
@@ -618,16 +709,22 @@ export class OpenCodeAdapter implements HostAdapter {
             if (!sessionID) continue;
             try {
               const dir = await this.resolveSessionDir(sessionID);
-              const off = this.officeFactory?.get(dir);
-              if (!off) continue;
-              const state = await off.loadState().catch(() => undefined);
-              if (!state) continue;
+              const run = await this.loadRunState(dir).catch(() => undefined);
+              if (!run) continue;
+              const { off, state } = run;
               if (state.status !== 'running') continue;
               if (state.halt) continue;
 
               const cards = Object.values(state.cards);
               const pending = cards.filter((c: Card) => c.state !== 'done');
               if (pending.length === 0) continue;
+
+              // Only the coordinator is nudged: a worker goes idle on purpose.
+              const binding = state.sessions[sessionID];
+              if (binding && binding.agentId !== 'primary') {
+                const roster = await off.loadRoster(state.runId);
+                if (!roster.agents[binding.agentId]?.canDelegate) continue;
+              }
 
               const count = this.resumes.get(sessionID) ?? 0;
               if (count >= this.maxAutoResumes) {
@@ -704,27 +801,12 @@ export class OpenCodeAdapter implements HostAdapter {
         // Si hay una corrida activa con cards pendientes, el coordinador no debe
         // editar archivos directamente: debe despachar subagentes con oficina_dispatch.
         if (FILE_WRITE_TOOLS.has(tool) && this.enforceScope) {
-          try {
-            const dir = this.sessionDirCache.get(String(ev.sessionID)) ?? process.cwd();
-            const { existsSync, readFileSync } = await import('node:fs');
-            const pathMod = await import('node:path');
-            const statePath = pathMod.join(dir, '.oficina', 'state.json');
-            if (existsSync(statePath)) {
-              const st = JSON.parse(readFileSync(statePath, 'utf8')) as {
-                status?: string;
-                cards?: Record<string, { state?: string }>;
-              };
-              const hasPending = Object.values(st.cards ?? {}).some(
-                (c) => c.state !== 'done' && c.state !== 'cancelled',
-              );
-              if (st.status === 'running' && hasPending) {
-                throw new Error(
-                  '[OFICINA] Sos el coordinador: no edites archivos directamente mientras la corrida está activa. Usá oficina_dispatch para desplegar los subagentes y que ellos trabajen las cards en la mesa.',
-                );
-              }
-            }
-          } catch (err) {
-            if (err instanceof Error && err.message.startsWith('[OFICINA]')) throw err;
+          // An unreadable state leaves the session unlocked.
+          const locked = await this.isCoordinatorLocked(String(ev.sessionID)).catch(() => false);
+          if (locked) {
+            throw new Error(
+              '[OFICINA] Sos el coordinador: no edites archivos directamente mientras la corrida está activa. Usá oficina_dispatch para desplegar los subagentes y que ellos trabajen las cards en la mesa, o `oficina_stop` (action="halt") para frenar la corrida y editar vos.',
+            );
           }
         }
         return;
@@ -845,12 +927,11 @@ export class OpenCodeAdapter implements HostAdapter {
         const { buildSystemPrompt } = await import('ai-office-core/systemPrompt');
         const ev = event as { sessionID?: string; system?: Array<{ type: string; text: string }> };
         const sid = ev.sessionID;
-        const off = typeof sid === 'string' && sid.length > 0
-          ? this.officeFactory!.get(await this.resolveSessionDir(sid))
-          : this.officeFactory!.getPrimary(this.cwd);
-        const state = await off.loadState().catch(() => undefined);
-        if (!state) return;
-        ev.system?.push({ type: 'text', text: await buildSystemPrompt(off, state) });
+        const run = await this.loadRunState(
+          typeof sid === 'string' && sid.length > 0 ? await this.resolveSessionDir(sid) : this.cwd,
+        );
+        if (!run) return;
+        ev.system?.push({ type: 'text', text: await buildSystemPrompt(run.off, run.state) });
       } catch (err) {
         log.debug('no se pudo inyectar el estado', { error: String(err) });
       }
@@ -861,12 +942,11 @@ export class OpenCodeAdapter implements HostAdapter {
         const { buildSystemPrompt } = await import('ai-office-core/systemPrompt');
         const ev = event as { sessionID?: string; system?: Array<{ type: string; text: string }> };
         const sid = ev.sessionID;
-        const off = typeof sid === 'string' && sid.length > 0
-          ? this.officeFactory!.get(await this.resolveSessionDir(sid))
-          : this.officeFactory!.getPrimary(this.cwd);
-        const state = await off.loadState().catch(() => undefined);
-        if (!state) return;
-        ev.system?.push({ type: 'text', text: await buildSystemPrompt(off, state) });
+        const run = await this.loadRunState(
+          typeof sid === 'string' && sid.length > 0 ? await this.resolveSessionDir(sid) : this.cwd,
+        );
+        if (!run) return;
+        ev.system?.push({ type: 'text', text: await buildSystemPrompt(run.off, run.state) });
       } catch (err) {
         log.debug('no se pudo inyectar el estado al compactar', { error: String(err) });
       }

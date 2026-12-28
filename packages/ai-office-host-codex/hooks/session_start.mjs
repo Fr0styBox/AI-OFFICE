@@ -25,7 +25,8 @@ function main() {
   process.stdin.on('end', () => {
     try {
       const event = input ? JSON.parse(input) : {};
-      const projectRoot = event?.projectRoot || process.cwd();
+      // Codex sends the session working directory as `cwd`.
+      const projectRoot = event?.cwd || process.cwd();
       const officeRoot = findOfficeRoot(projectRoot);
       if (!officeRoot) {
         // No AI-OFFICE office in scope; just exit successfully
@@ -53,10 +54,12 @@ function main() {
         context += `**Active cards:** none\n`;
       }
 
-      // Output context as a system message for the agent
+      // Codex SessionStart output schema: additionalContext becomes developer context.
       const response = {
-        decision: 'continue',
-        systemMessage: context
+        hookSpecificOutput: {
+          hookEventName: 'SessionStart',
+          additionalContext: context
+        }
       };
       process.stdout.write(JSON.stringify(response));
     } catch (err) {

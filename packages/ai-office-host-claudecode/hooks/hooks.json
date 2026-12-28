@@ -41,6 +41,20 @@
         ]
       }
     ],
+    "PermissionDenied": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/office.mjs"
+            ]
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [

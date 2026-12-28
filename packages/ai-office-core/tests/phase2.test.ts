@@ -274,6 +274,8 @@ describe("Phase 2: Core State Machine, Concurrency Locks, Leases & Escalations",
       ranAt: new Date().toISOString(),
     }
 
+    await office.submitReview(state, "T-00", fichaB.id, "approved", { review: "ok" })
+
     expect(state.status).toBe("running")
     const closed = await office.closeCard(state, "T-00", passingGates)
     expect(closed.ok).toBe(true)

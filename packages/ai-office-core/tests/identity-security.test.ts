@@ -237,9 +237,9 @@ describe("F-02/F-06/F-09: Binding de sesión verificado + linaje hija", () => {
     await office.saveState(state)
     state = await office.loadState()
 
-    // Attacker usa su propia sesión ses-attacker pero ctx.agent = reviewerId
-    // NO hay binding para attacker en ses-attacker
-    const ctxAttacker = makeCtx("ses-attacker", reviewerId)
+    // La sesión que trabaja como owner intenta aprobar haciéndose pasar por el
+    // reviewer. (Una sesión SIN binding sí puede revisar: es el coordinador.)
+    const ctxAttacker = makeCtx("ses-owner", reviewerId)
     const result = await tools.oficina_review!.execute(
       { agentId: reviewerId, cardId, verdict: "approved", review: "x", reason: "y" },
       ctxAttacker

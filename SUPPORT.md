@@ -8,10 +8,11 @@
 - **Documentation**: [docs/](https://github.com/SOCRAMbt/AI-OFFICE/tree/main/docs)
 - **README**: [Quick start & overview](https://github.com/SOCRAMbt/AI-OFFICE#readme)
 - **Compatibility**: [Host compatibility matrix](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/docs/COMPATIBILITY.md)
-- **Developing**: [Contributing guide](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/DEVELOPING.md)
+- **Contributing**: [CONTRIBUTING.md](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTING.md)
+- **Developing**: [DEVELOPING.md](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/DEVELOPING.md)
 
-## Commercial Support
-For custom integrations, open an issue: https://github.com/SOCRAMbt/AI-OFFICE/issues
+## Custom Integrations
+Open an issue: https://github.com/SOCRAMbt/AI-OFFICE/issues. No commercial support is offered.
 
 ## Community
 - **GitHub Discussions**: Best place for questions and feature requests
@@ -19,9 +20,7 @@ For custom integrations, open an issue: https://github.com/SOCRAMbt/AI-OFFICE/is
 - **GitHub Security Advisories**: For security vulnerabilities (see SECURITY.md)
 
 ## Response Times
-- Security issues: < 24 hours
-- Critical bugs: < 48 hours
-- General questions: Best effort (community-driven)
+One maintainer, best effort. No response time is guaranteed.
 
 ## FAQ
 **Q: Which hosts are fully supported?**
@@ -33,5 +32,5 @@ A: See SECURITY.md. Do NOT post details in a public issue.
 **Q: Can I use AI-OFFICE with other agents?**
 A: Yes, via the `proof-of-done` skill (instructions only, no gates engine). Works with any agent.
 
-**Q: Why are some hosts Beta/Preview?**
-A: Installers work but hooks not verified in real host (no binary available for CI). Honest labeling per "no probado = no certificado" rule.
+**Q: Why are Codex and Antigravity beta?**
+A: They have not been run against a real Codex or Antigravity CLI. Tests use fake executables. Not tested means not certified.

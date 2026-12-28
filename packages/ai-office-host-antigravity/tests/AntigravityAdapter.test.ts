@@ -5,7 +5,7 @@ vi.mock('node:child_process', () => {
   const proc: any = {
     stdin: { write: vi.fn(), end: vi.fn() },
     stdout: { on: vi.fn((event: string, cb: any) => {
-      if (event === 'data') setTimeout(() => cb(Buffer.from('{"result":"completed","usage":{"input_tokens":2,"output_tokens":3}}\n')), 0)
+      if (event === 'data') setTimeout(() => cb(Buffer.from('{"status":"SUCCESS","response":"completed","usage":{"input_tokens":2,"output_tokens":3}}\n')), 0)
     }) },
     stderr: { on: vi.fn() },
     on: vi.fn((event: string, cb: any) => { if (event === 'close') setTimeout(() => cb(0), 1); return proc }),
@@ -45,7 +45,7 @@ describe('AntigravityAdapter (native agy CLI orchestration)', () => {
     expect(result.usage?.total).toBe(5)
     expect(vi.mocked(spawn)).toHaveBeenCalledWith(
       'agy',
-      expect.arrayContaining(['Implement the card', '--output-format', 'json']),
+      expect.arrayContaining(['-p', 'Implement the card', '--output-format', 'json']),
       expect.objectContaining({ cwd: '/workspace', shell: false }),
     )
   })

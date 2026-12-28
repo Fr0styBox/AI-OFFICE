@@ -10,7 +10,11 @@ The `ai-office` CLI installs and manages AI-OFFICE across multiple AI hosts:
 - **Codex** (beta) — local plugin + marketplace.json
 - **Antigravity** (beta) — local plugin copy
 
+Claude Code and OpenCode are the hosts checked against a real CLI, with limits: see each host package. Codex and Antigravity have not been verified against a real CLI.
+
 AI-OFFICE never calls model APIs itself — it orchestrates agents inside your host.
+
+**Published 5.3.0:** `ai-office run` fails on every host, and `install --platform codex` can overwrite a `marketplace.json` it cannot read. Both are fixed in the source but not yet released; see the [CHANGELOG](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/packages/ai-office-cli/CHANGELOG.md).
 
 ## Installation
 
@@ -27,46 +31,32 @@ npx ai-office-cli install
 | Command | Description |
 |---------|-------------|
 | `ai-office install` | Asks which host and installs AI-OFFICE |
-| `ai-office install --platform <name>` | Install for specific host |
-| `ai-office run "<task>"` | Run multi-agent workflow |
-| `ai-office detect` | Detect available hosts |
-| `ai-office config` | Show configuration |
+| `ai-office install --platform <name> [--target <dir>]` | Install for one host |
+| `ai-office run "<prompt>" [--dir <dir>]` | Send one prompt to the `claude`, `codex` or `agy` CLI |
+| `ai-office detect` | Report the host from environment variables in this shell (not which CLIs are installed) |
+| `ai-office config` | List install locations |
 
-### Platform Options
+`run` is a plain headless prompt: no gates, no agent limits, no multi-agent workflow. It needs that CLI installed and signed in, creates `.oficina/` in the working directory, and is not available for OpenCode.
 
-| Platform | Flag | Host Binary |
-|----------|------|-------------|
-| OpenCode | `--platform opencode` | `opencode` |
-| Claude Code | `--platform claude-code` | `claude` |
-| Codex | `--platform codex` | `codex` |
-| Antigravity | `--platform antigravity` | `agy` |
+### Where `install` writes
+
+| Platform | Without `--target` | `--target <dir>` | `--target ~` |
+|----------|--------------------|------------------|--------------|
+| `opencode` | `~/.config/opencode/plugins/oficina.js` | `<dir>/.opencode/plugins/oficina.js` | same as without |
+| `claude-code` | `~/.claude/plugins/ai-office-marketplace/` | `<dir>/.claude/plugins/ai-office-marketplace/` | same as without |
+| `codex` (beta) | current repo: `.codex/plugins/ai-office/` + `.agents/plugins/marketplace.json` | the same under `<dir>` | the same under home |
+| `antigravity` (beta) | current repo: `.agents/plugins/ai-office/` | `<dir>/.agents/plugins/ai-office/` | `~/.gemini/config/plugins/ai-office/` |
+
+Each install prints the remaining steps:
+
+- **OpenCode**: `npm install ai-office-core ai-office-host-opencode @opencode/plugin` in the config directory (the installer creates a `package.json` there if missing).
+- **Claude Code**: `claude plugin marketplace add <folder>`, then `claude plugin install ai-office@ai-office`.
+- **Codex**: `codex plugin add ai-office@<marketplace name>`, then trust the hook in `/hooks`. Other plugins in `marketplace.json` are kept; if the file cannot be read, nothing is changed.
 
 ## Requirements
 
 - Node.js ≥ 22
-- Host CLI installed and authenticated
-- Git
-
-## How it works
-
-```
-ai-office install --platform opencode
-  → Creates ~/.config/opencode/plugins/oficina.js (native plugin)
-  → Registers tools, hooks, auto-continuation
-
-ai-office install --platform claude-code
-  → Copies the plugin into ~/.claude/plugins/ai-office-marketplace/
-  → Then run: claude plugin marketplace add <that folder>
-  → Then run: claude plugin install ai-office@ai-office
-
-ai-office install --platform codex
-  → Copies .codex-plugin/ + skills + hooks
-  → Wires ~/.agents/plugins/marketplace.json
-
-ai-office install --platform antigravity
-  → Copies plugin.json + skills + rules + agents + hooks
-  → Creates ~/.gemini/config/plugins/ai-office/
-```
+- The host you install for, installed and signed in
 
 ## Privacy
 
@@ -74,7 +64,7 @@ AI-OFFICE does not operate its own backend nor send your code to an AI-OFFICE se
 
 ## Links
 
-- [CHANGELOG](CHANGELOG.md)
+- [CHANGELOG](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/packages/ai-office-cli/CHANGELOG.md)
 - [Documentation](https://github.com/SOCRAMbt/AI-OFFICE/tree/main/docs)
 - [Security Policy](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/SECURITY.md)
 - [Contributing](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTING.md)

@@ -6,6 +6,7 @@
  * módulos a la vez, pasa por acá.
  */
 
+import fs from "node:fs/promises"
 import path from "node:path"
 import type {
   AgentState,
@@ -38,13 +39,14 @@ import { decideRetry, recordRejection, recordApproval } from "./retry.js"
 import { recordGateOutcome, recordFailureFingerprint, recordClose } from "./memory.js"
 import { shouldUseLite, normalizeModeArg } from "./triage.js"
 import { recordFailure, blockReason } from "./circuitBreaker.js"
-import { detectTooling, runTechnicalGates, runSecurityGate, consolidate, type CommandRunner, type Tooling } from "./gates.js"
-import { ensureDir, exists, nowIso, readJson, readText, shortId, writeJsonAtomic, writeAtomic } from "./fsx.js"
-import { cardDir, resolvePaths, type ResolvedPaths } from "./paths.js"
+import { detectTooling, runTechnicalGates, runSecurityGate, consolidate, type CommandRunner } from "./gates.js"
+import { ensureDir, exists, listFiles, nowIso, readJson, readText, shortId, writeJsonAtomic, writeAtomic } from "./fsx.js"
+import { cardDir, resolveAlternateOficinaDir, resolvePaths, resolveProjectRoot, type ResolvedPaths } from "./paths.js"
 import type { EvidenceStore } from "./stores.js";
 import { createStores } from "./stores.js"
 import { logger } from "./log.js"
 import { withLock } from "./atomic.js"
+import { safeId } from "./ids.js"
 import type {
   HostAdapter,
   SubagentConfig,
@@ -165,7 +167,7 @@ export class Office {
   evidence!: EvidenceStore
 
   private catalogCache: CatalogAgent[] | null = null
-  private toolingCache: Tooling | null = null
+  private ready = false
 
   constructor(private readonly options: OfficeOptions) {
     this.limits = options.limits ?? DEFAULT_LIMITS
@@ -189,6 +191,41 @@ export class Office {
     this.bus = new Bus(this.paths, { ttlSec: this.limits.msgTtlSec, clock: options.clock })
     this.rosterStore = new RosterStore(this.paths.rosterPath, options.clock)
     this.leases = new LeaseStore(this.paths.leasesDir, this.limits, options.clock)
+    this.evidence = createStores(this.paths.officeDir, { runId: "pending" } as OfficeState).evidence
+  }
+
+  /** `init()` solo la primera vez. */
+  async ensureReady(): Promise<void> {
+    if (!this.ready) await this.init()
+  }
+
+  /**
+   * Abre la oficina solo si ya existe en disco. Lo usan los hooks: en un
+   * proyecto que nunca usó la oficina no deben crear `.oficina/`.
+   */
+  async openExisting(): Promise<boolean> {
+    if (!this.ready) {
+      const root = await resolveProjectRoot(this.options.cwd)
+      const dirs = [path.join(root, ".oficina"), await resolveAlternateOficinaDir(root)]
+      const found = await Promise.all(dirs.map(async (d) => (await listFiles(d)).some((f) => f.startsWith("state.json"))))
+      if (!found.some(Boolean)) return false
+      await this.init()
+    }
+    return exists(this.paths.statePath) || (await this.corruptStateFiles()).length > 0
+  }
+
+  /** Copias en cuarentena de un `state.json` corrupto. */
+  private async corruptStateFiles(): Promise<string[]> {
+    const prefix = `${path.basename(this.paths.statePath)}.corrupt-`
+    return (await listFiles(path.dirname(this.paths.statePath))).filter((f) => f.startsWith(prefix))
+  }
+
+  /** Descarta la cuarentena: el usuario pidió explícitamente una corrida nueva. */
+  async discardCorruptState(): Promise<void> {
+    const dir = path.dirname(this.paths.statePath)
+    for (const file of await this.corruptStateFiles()) {
+      await fs.rename(path.join(dir, file), path.join(dir, `discarded-${file}`))
+    }
   }
 
   /**
@@ -281,6 +318,7 @@ export class Office {
     // Los stores se arman despues de resolver los paths definitivos.
     const stores = createStores(this.paths.officeDir, { runId: "pending" } as OfficeState)
     this.evidence = stores.evidence
+    this.ready = true
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -313,6 +351,16 @@ export class Office {
     }
     if (!result.ok && result.kind === "error") {
       throw result.error
+    }
+    // Cuarentena pendiente: la corrida anterior no se perdió, hay que decidir.
+    const corrupt = await this.corruptStateFiles()
+    if (corrupt.length > 0) {
+      throw new StateCorruptionError(
+        `Estado corrupto pendiente en ${path.dirname(this.paths.statePath)}: ${corrupt.join(", ")}. ` +
+        `Restaurá state.json desde ese archivo (o borralo) para continuar; "oficina init --force-new-run" crea una corrida nueva.`,
+        this.paths.statePath,
+        new Error("state.json en cuarentena")
+      )
     }
     // No existe: crear estado nuevo
     const state = createRun(objective ?? "", shortId("run"), this.limits)
@@ -496,16 +544,34 @@ export class Office {
 
         const subagent = await this.hostSpawnSubagent(subagentConfig)
 
-        // Send the actual prompt to the subagent
-        await this.hostPromptSession(subagent.sessionId, prompt)
-
-        if (req?.agentId) {
-          const state = await this.loadState()
-          this.bindSession(state, subagent.sessionId, req.agentId, req.cardId ?? null)
-          await this.saveState(state)
-          if (req.cardId) {
-            await this.leases.acquire(req.cardId, req.agentId)
+        // Bindear ANTES del prompt: el worker corre dentro de esa llamada y sin
+        // binding no lo cubre el guard de scope.
+        const { agentId, cardId } = req ?? {}
+        let leased = false
+        if (agentId) {
+          await this.runUnderLock(async (fresh) => {
+            this.bindSession(fresh, subagent.sessionId, agentId, cardId ?? null)
+            await this.saveState(fresh)
+          })
+          if (cardId && (await this.leases.holder(cardId)) !== agentId) {
+            leased = !!(await this.leases.acquire(cardId, agentId))
           }
+        }
+
+        try {
+          const result = await this.hostPromptSession(subagent.sessionId, prompt)
+          if (result?.status === "failed") {
+            throw new Error(result.error ?? "la sesión del subagente terminó en failed")
+          }
+        } catch (err) {
+          if (agentId) {
+            await this.runUnderLock(async (fresh) => {
+              this.endSession(fresh, subagent.sessionId)
+              await this.saveState(fresh)
+            })
+            if (cardId && leased) await this.leases.release(cardId, agentId)
+          }
+          throw err
         }
         return subagent.sessionId
       } catch (err) {
@@ -535,9 +601,10 @@ export class Office {
               : undefined
 
         if (childSessionId && req?.agentId) {
-          const state = await this.loadState()
-          this.bindSession(state, childSessionId, req.agentId, req.cardId ?? null)
-          await this.saveState(state)
+          await this.runUnderLock(async (fresh) => {
+            this.bindSession(fresh, childSessionId, req.agentId!, req.cardId ?? null)
+            await this.saveState(fresh)
+          })
           if (req.cardId) {
             await this.leases.acquire(req.cardId, req.agentId)
           }
@@ -558,7 +625,6 @@ export class Office {
       log.warn("spawn rechazado: la corrida esta detenida", { reason: state.halt.reason })
       return false
     }
-    await this.saveState(state)
 
     try {
       await client.session.prompt({
@@ -705,10 +771,29 @@ export class Office {
       gate: string
       dependsOn?: string[]
     }>,
-    options?: { mode?: "full" | "lite" | "auto"; maxParallelAgents?: number; maxAgents?: number },
+    options?: { mode?: "full" | "lite" | "auto"; maxParallelAgents?: number; maxAgents?: number; objective?: string },
   ): Promise<OfficeState> {
     return this.withRunLock(state, async (freshState) => {
       const assigned: Card[] = []
+
+      // Un plan nuevo sobre una corrida terminada empieza de cero: las cards,
+      // la evidencia y los leases anteriores no pueden satisfacer al nuevo.
+      const finished =
+        Object.keys(freshState.cards).length > 0 &&
+        (freshState.status === "delivered" || freshState.status === "abandoned" || isRunComplete(freshState))
+      if (finished) {
+        for (const id of Object.keys(freshState.cards)) await this.archiveCard(id)
+        freshState.cards = {}
+        freshState.order = []
+        freshState.escalations = []
+        freshState.pendingGates = []
+        for (const [sid, binding] of Object.entries(freshState.sessions)) {
+          if (binding.cardId) delete freshState.sessions[sid]
+        }
+        if (freshState.status === "delivered") transitionRun(freshState, "running")
+        if (freshState.status === "abandoned") freshState.status = "planning"
+      }
+      if (options?.objective) freshState.objective = options.objective
 
       for (const [index, raw] of cards.entries()) {
         const id = raw.id ?? `T-${String(index).padStart(2, "0")}`
@@ -734,6 +819,12 @@ export class Office {
           helpRequests: [],
           helpHops: 0,
         }
+        // Un id reutilizado para otro trabajo (o con restos en disco) no
+        // hereda la evidencia anterior. La misma card re-planificada, sí.
+        const previous = freshState.cards[id]
+        const sameWork =
+          previous && previous.title === card.title && JSON.stringify(previous.acceptance) === JSON.stringify(card.acceptance)
+        if (!sameWork) await this.archiveCard(id)
         freshState.cards[id] = card
         if (!freshState.order.includes(id)) {
           freshState.order.push(id)
@@ -840,6 +931,23 @@ export class Office {
       Object.assign(state, freshState)
       return state
     })
+  }
+
+  /** Mueve evidencia, artefactos y lease de una card a `history/`. */
+  private async archiveCard(cardId: string): Promise<void> {
+    const safe = safeId(cardId)
+    if (!safe) return
+    const target = path.join(this.paths.officeDir, "history", shortId(safe))
+    const sources: Array<[string, string]> = [
+      [path.join(this.paths.artifactsDir, safe), "artifacts"],
+      [path.join(this.paths.officeDir, "evidence", `${safe}.json`), "evidence.json"],
+      [path.join(this.paths.leasesDir, `${safe}.json`), "lease.json"],
+    ]
+    for (const [source, name] of sources) {
+      if (!exists(source)) continue
+      await ensureDir(target)
+      await fs.rename(source, path.join(target, name))
+    }
   }
 
   /** Elige y reclama la próxima card para un agente dado. */
@@ -956,7 +1064,13 @@ export class Office {
    * en `sessions` (nunca se le hace bind), así que no cuenta.
    */
   countActiveWorkers(state: OfficeState): number {
-    return Object.keys(state.sessions).length + totalReservations(state)
+    // Un binding sobre una card cerrada o escalada ya no ocupa slot (se
+    // conserva: el guard de scope sigue aplicando a esa sesión).
+    const busy = Object.values(state.sessions).filter((binding) => {
+      const cardState = binding.cardId ? state.cards[binding.cardId]?.state : undefined
+      return cardState !== "done" && cardState !== "escalated" && cardState !== "blocked_escalated"
+    })
+    return busy.length + totalReservations(state)
   }
 
   /**
@@ -1305,6 +1419,7 @@ export class Office {
         }
       }
 
+      delete card.approval // una entrega nueva necesita un review nuevo
       transitionCard(freshState, cardId, "review")
       await this.saveState(freshState)
       await this.saveRoster(roster)
@@ -1335,7 +1450,8 @@ export class Office {
       if (!agentCheck.ok) return { ...agentCheck, reason: agentCheck.reason ?? "agente no válido", action: "none" }
 
       // Validar que es EL reviewer asignado (no cualquiera del roster)
-      if (card.reviewer !== reviewerId) {
+      // Sin reviewer asignado (plan sin despacho), lo asume quien no sea owner.
+      if (card.reviewer !== reviewerId && card.reviewer) {
         return { ok: false, reason: `la card ${cardId} está asignada a ${card.reviewer}, no a ${reviewerId}`, action: "none" }
       }
 
@@ -1348,25 +1464,27 @@ export class Office {
         }
       }
 
-      // Validar binding de sesión
-      if (sessionId) {
-        const binding = freshState.sessions?.[sessionId]
-        if (binding) {
-          if (binding.agentId !== reviewerId) {
-            return {
-              ok: false,
-              reason: `sesión ${sessionId} bindeada a ${binding.agentId}, no a ${reviewerId}`,
-              action: "none",
-            }
-          }
-        } else if (!freshState.sessions || Object.keys(freshState.sessions).length === 0) {
-          if (card.reviewer === reviewerId) {
-            this.bindSession(freshState, sessionId, reviewerId, cardId)
-          }
-        } else {
-          return { ok: false, reason: `sesión ${sessionId} no tiene binding`, action: "none" }
+      if (card.state !== "review") {
+        return {
+          ok: false,
+          reason: `la card ${cardId} está en estado ${card.state}; solo se revisa una entrega. El owner (${card.owner ?? "sin owner"}) debe llamar oficina_submit primero`,
+          action: "none",
         }
       }
+
+      // Una sesión sin binding (el coordinador) puede revisar. Solo se rechaza
+      // la sesión que está trabajando como otro agente.
+      const binding = sessionId ? freshState.sessions[sessionId] : undefined
+      if (binding && binding.agentId !== reviewerId) {
+        return {
+          ok: false,
+          reason:
+            `el binding de la sesión ${sessionId} es de ${binding.agentId}, no de ${reviewerId}. ` +
+            `Llamá oficina_review desde otra sesión: la del reviewer o la del coordinador.`,
+          action: "none",
+        }
+      }
+      card.reviewer = reviewerId
 
       const dir = cardDir(this.paths, cardId)
       await ensureDir(dir)
@@ -1374,11 +1492,13 @@ export class Office {
 
       if (verdict === "approved") {
         recordApproval(card, payload.reason ?? "sin observaciones")
+        card.approval = { by: reviewerId, at: nowIso(this.options.clock) }
         await this.saveState(freshState)
         Object.assign(state, freshState)
         return { ok: true, reason: "review APROBADO — falta el gate", action: "run_gates" }
       }
 
+      delete card.approval
       recordRejection(card, payload.reason ?? "sin motivo declarado")
       // Circuit breaker primero: 3 fallos idénticos o 5 intentos totales hacen la
       // card terminal BLOCKED_ESCALATED — no otra vuelta de rework.
@@ -1487,9 +1607,8 @@ export class Office {
     const card = state.cards[cardId]
     if (!card) throw new Error(`no existe la card ${cardId}`)
 
-    if (!this.toolingCache) {
-      this.toolingCache = await detectTooling(this.paths.projectRoot)
-    }
+    // Se detecta en cada corrida: la card pudo agregar scripts o tests.
+    const tooling = await detectTooling(this.paths.projectRoot)
     const hasGlobal = card.scope.mayTouch.some((s) => s.trim() === "**")
     let scope = hasGlobal
       ? ["."]
@@ -1501,7 +1620,7 @@ export class Office {
     }
     const runner = this.options.runner
 
-    const technical = await runTechnicalGates(this.paths.projectRoot, this.toolingCache, runner, scope)
+    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope)
     // El guard anti-gate-verde-vacío vive en `runTechnicalGates` (fase test):
     // la oficina lo hereda por acá a propósito. No se reimplementa ni se
     // re-clasifica el resultado en este nivel, o habría dos verdades.
@@ -1601,9 +1720,46 @@ export class Office {
         return { ok: false, reason: `no existe la card ${cardId}` }
       }
 
+      if (card.state !== "review") {
+        Object.assign(state, freshState)
+        return {
+          ok: false,
+          reason: `la card ${cardId} está en estado ${card.state}; solo se cierra desde review. El owner debe entregar con oficina_submit`,
+        }
+      }
+
       // La evidencia se evalua aparte de los gates: los gates dicen que el
       // codigo esta sano, la evidencia dice que el objetivo esta cumplido.
       const evidencia = await this.evidence.canClose(card)
+
+      if (!gates.passed) {
+        const failureReason = `gate no aprobado (técnico: ${gates.technicalOutcome}, seguridad: ${gates.securityOutcome}, requisitos: ${gates.requirementsOutcome})`
+        if (card.state === "review") {
+          transitionCard(freshState, cardId, "rework", { result: failureReason })
+        }
+        await this.saveState(freshState)
+        Object.assign(state, freshState)
+        return { ok: false, reason: failureReason }
+      }
+
+      if (!evidencia.ok) {
+        const failureReason = `evidencia incompleta: ${evidencia.reason} Registrala con oficina_evidence (action=add) y volvé a entregar con oficina_submit.`
+        if (card.state === "review") {
+          transitionCard(freshState, cardId, "rework", { result: failureReason })
+        }
+        await this.saveState(freshState)
+        Object.assign(state, freshState)
+        return { ok: false, reason: failureReason }
+      }
+
+      // Sin review aprobado no hay DONE. La card queda en review.
+      if (!card.approval || card.approval.by !== card.reviewer) {
+        Object.assign(state, freshState)
+        return {
+          ok: false,
+          reason: `falta un review aprobado de ${card.reviewer ?? "un agente distinto del owner"}: llamá oficina_review y volvé a correr oficina_gate`,
+        }
+      }
 
       try {
         // Los invariantes se evalúan contra la card **como quedaría** si el
@@ -1628,26 +1784,6 @@ export class Office {
         await this.saveState(freshState)
         Object.assign(state, freshState)
         return { ok: false, reason: String((err as Error).message) }
-      }
-
-      if (!gates.passed) {
-        const failureReason = `gate no aprobado (técnico: ${gates.technicalOutcome}, seguridad: ${gates.securityOutcome}, requisitos: ${gates.requirementsOutcome})`
-        if (card.state === "review") {
-          transitionCard(freshState, cardId, "rework", { result: failureReason })
-        }
-        await this.saveState(freshState)
-        Object.assign(state, freshState)
-        return { ok: false, reason: failureReason }
-      }
-
-      if (!evidencia.ok) {
-        const failureReason = `evidencia incompleta: ${evidencia.reason}`
-        if (card.state === "review") {
-          transitionCard(freshState, cardId, "rework", { result: failureReason })
-        }
-        await this.saveState(freshState)
-        Object.assign(state, freshState)
-        return { ok: false, reason: failureReason }
       }
 
       if (card.owner) {
@@ -1678,6 +1814,41 @@ export class Office {
       Object.assign(state, freshState)
 
       return { ok: true, reason: `card ${cardId} cerrada` }
+    })
+  }
+
+  /** Registra una escalación al usuario, bajo el lock de corrida. */
+  async escalate(
+    cardId: string,
+    input: { agentId: string; cause: string; options: Array<{ label: string; tradeoff: string }>; recommendation: string },
+  ): Promise<void> {
+    await this.runUnderLock(async (state) => {
+      const card = state.cards[cardId]
+      const at = nowIso(this.options.clock)
+      state.escalations.push({
+        id: `esc-${state.escalations.length + 1}`,
+        cardId,
+        at,
+        cause: input.cause,
+        attempts: card ? [{ iteration: card.attempts, summary: card.result ?? "sin detalle" }] : [],
+        options: input.options.map((o, i) => ({ id: `o${i + 1}`, label: o.label, tradeoff: o.tradeoff })),
+        recommendation: input.recommendation,
+        status: "open",
+      })
+      state.decisions.push({ at, cardId, decision: "escalated", reason: input.cause, actor: input.agentId })
+      if (card) card.state = "escalated"
+      await this.saveState(state)
+    })
+  }
+
+  /** Desvincula la sesión de un agente de su card. Devuelve la sesión, si había. */
+  async releaseAgent(agentId: string): Promise<string | null> {
+    return this.runUnderLock(async (state) => {
+      const sessionId = Object.entries(state.sessions).find(([, s]) => s.agentId === agentId)?.[0]
+      if (!sessionId) return null
+      this.releaseSession(state, sessionId)
+      await this.saveState(state)
+      return sessionId
     })
   }
 

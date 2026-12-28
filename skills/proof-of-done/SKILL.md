@@ -1,12 +1,12 @@
 ---
 name: proof-of-done
-description: "AI agents can't say 'done' until the tests pass. A lightweight protocol for quality-gated AI agent work: no task closes without real evidence (build, tests, security scan). Works with Claude Code, Codex, Cursor, and OpenCode."
+description: "A lightweight protocol for quality-gated AI agent work: no task is reported done without real evidence (build, tests, security scan). Instructions only; nothing is enforced by code."
 version: 1.0.0
 ---
 
 # Proof-of-Done Protocol
 
-Your AI agent says "done". This skill makes it prove it.
+Your AI agent says "done". This skill asks it to prove it. It is a set of instructions, so the agent can ignore them. For code-enforced gates, install the plugin for your host.
 
 ## The Problem
 
@@ -64,18 +64,19 @@ A gate is a command that exits 0 or non-zero. No "should work". No "looks good".
 
 ### Full system
 
-For the complete system (message bus, role catalog, dispatch, leases), install the full plugin:
+For gates enforced by code, install the plugin for your host:
 
 ```bash
-npm install -g ai-office
+# Claude Code
+claude plugin marketplace add SOCRAMbt/AI-OFFICE
+claude plugin install ai-office@ai-office
+
+# OpenCode
+npx ai-office-cli install --platform opencode
 ```
 
-Then in OpenCode: `/office <your task>`
+See the [README](https://github.com/SOCRAMbt/AI-OFFICE#readme) for the remaining steps and the status of each host.
 
 ### Concept
 
-This protocol is based on the "Definition of Done" from agile, applied to AI agents. The key insight: **an agent that can't close a task without proof can't lie about being done.**
-
----
-
-*AI-OFFICE: your AI agent says "done". AI-OFFICE makes it prove it.*
+This protocol is the "Definition of Done" from agile, applied to AI agents. Passing gates show that the tests pass, not that they are good. Review the diff.

@@ -1,6 +1,26 @@
 # ai-office-host-opencode
 
-## 5.2.0
+## Unreleased
+
+Not published to npm yet: 5.3.0 does not contain these changes.
+
+### Fixed
+- Subagents were never spawned.
+- A rejected prompt was swallowed and reported as a delivered subagent task.
+- Workers are no longer auto-resumed when they go idle. Sessions not bound to a worker still are.
+- The coordinator write lock applies only to the planning session or while a worker on an open card is alive.
+- `.oficina/` is no longer created in every directory opened.
+
+## 5.3.0 - 2026-12-28
+
+### Changed
+- Version aligned with the rest of the 5.3.0 release. No adapter-specific changes recorded.
+
+Earlier 5.0.x releases are described in the [root changelog](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CHANGELOG.md).
+
+## 5.2.0 (never published to npm)
+
+Historical entry. Its host verification table overstated what had been tested; see each package README for the current status.
 
 ### Minor Changes
 

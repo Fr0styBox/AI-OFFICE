@@ -308,7 +308,10 @@ export async function runTechnicalGates(
 
   // 6. Diff review
   if (tooling.hasGit) {
-    results.push(await runPhase("diff", "git", ["diff", "--stat", "HEAD"], projectRoot, runner))
+    const diff = await runPhase("diff", "git", ["diff", "--stat", "HEAD"], projectRoot, runner)
+    // Repo recién creado: no hay HEAD, no hay nada que comparar.
+    const noCommits = diff.outcome === "fail" && /ambiguous argument 'HEAD'|bad revision 'HEAD'|unknown revision/i.test(diff.output)
+    results.push(noCommits ? na("diff", "el repositorio todavía no tiene ningún commit") : diff)
   } else {
     results.push(na("diff", "el proyecto no está bajo control de versiones (no hay .git)"))
   }
@@ -548,7 +551,9 @@ export function consolidate(
 
 /** Motivo canónico de un gate de tests verde pero vacío. */
 export const EMPTY_TEST_GATE_REASON =
-  "Gate verde vacío: la fase test salió con exit 0 pero no ejecutó ningún test (no hay conteo legible en la salida)."
+  "Gate verde vacío: la fase test salió con exit 0 pero no ejecutó ningún test (no hay conteo legible en la salida). " +
+  "Usá un runner que informe cuántos tests corrieron (vitest, jest, mocha, `node --test`); si el script son asserts pelados, " +
+  "imprimí el conteo real al final, p. ej. `1 passed`."
 
 /**
  * Degrada una fase de test `pass` a `not_run` si no corrió ningún test.
@@ -627,16 +632,23 @@ export function testsActuallyRan(technical: GatePhaseResult[]): boolean {
   // Ecosistema Go: el reconocimiento propio de `go test` es el árbitro.
   if (test.command?.startsWith("go test")) return goTestsActuallyRan(test.output)
 
-  // "5 tests" / "5 passed" / "5 test"
-  const before = /\b(\d+)\s+(?:tests?|passed|pass)\b/i.exec(test.output)
-  if (before) return Number.parseInt(before[1]!, 10) > 0
+  // Sin colores ni el eco del script (`> app@1.0.1 test`, `$ vitest`): el
+  // número de versión o el comando no son un conteo.
+  const output = test.output
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*[>$]\s/.test(line))
+    .join("\n")
 
-  // "tests 5" / "passed 5" / "Tests: 5"
-  const after = /\b(?:tests?|passed|pass)\b\D{0,3}(\d+)/i.exec(test.output)
-  if (after) return Number.parseInt(after[1]!, 10) > 0
+  // "5 tests" / "5 passed" / "3 passing" y "tests 5" / "Tests: 5". Se miran
+  // TODAS las apariciones: cargo y otros imprimen un bloque "0 tests" primero.
+  const counts = [
+    ...output.matchAll(/\b(\d+)[ \t]+(?:tests?|passed|passing|pass)\b/gi),
+    ...output.matchAll(/\b(?:tests?|passed|pass)\b[^\d\n]{0,3}(\d+)/gi),
+  ]
 
   // Sin conteo legible: no se puede afirmar que corrieron tests.
-  return false
+  return counts.some((match) => Number.parseInt(match[1]!, 10) > 0)
 }
 
 /** Escapa una celda de tabla markdown: el `|` rompería la fila. */

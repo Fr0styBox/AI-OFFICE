@@ -50,7 +50,7 @@ export { OfficeFactory } from './officeFactory.js';
 // Core utilities
 export { ensureDir, exists, nowIso, readJson, readText, shortId, writeJsonAtomic, writeAtomic } from './fsx.js';
 export { withLock } from './atomic.js';
-export { cardDir, resolvePaths, type ResolvedPaths } from './paths.js';
+export { cardDir, resolvePaths, resolveProjectRoot, PROJECT_MARKERS, type ResolvedPaths } from './paths.js';
 
 // Gates
 export { detectTooling, runTechnicalGates, runSecurityGate, consolidate, type CommandRunner, type Tooling } from './gates.js';

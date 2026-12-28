@@ -1,7 +1,7 @@
 {
   "name": "ai-office-host-claudecode",
   "version": "5.3.0",
-  "description": "Claude Code Host Adapter for AI-OFFICE (native plugin + CLI orchestration, no model API)",
+  "description": "AI-OFFICE plugin for Claude Code: subagent limits and a test gate enforced by hooks",
   "type": "module",
   "main": "./dist/ClaudeCodeAdapter.js",
   "files": [
@@ -50,7 +50,8 @@
   "author": "SOCRAMbt <noreply@github.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SOCRAMbt/AI-OFFICE.git"
+    "url": "git+https://github.com/SOCRAMbt/AI-OFFICE.git",
+    "directory": "packages/ai-office-host-claudecode"
   },
   "homepage": "https://github.com/SOCRAMbt/AI-OFFICE#readme",
   "bugs": {

@@ -1,11 +1,12 @@
 # AI-OFFICE
 
-> A test gate and strict subagent limits for AI coding agents (Claude Code), plus a multi-agent engine with task cards and evidence (OpenCode). Codex and Antigravity plugins are beta. MIT. npm: ai-office-cli.
+> A test gate and strict subagent limits for Claude Code, plus a multi-agent engine with task cards, review and evidence for OpenCode. Codex and Antigravity plugins are beta, unverified, and run no gates. The published 5.3.0 packages have known problems listed in Compatibility. MIT. npm: ai-office-cli.
 
 ## Docs
 - [README](https://github.com/SOCRAMbt/AI-OFFICE#readme): install and usage for every host
 - [Architecture](https://socrambt.github.io/AI-OFFICE/ARCHITECTURE.md)
 - [Compatibility](https://socrambt.github.io/AI-OFFICE/COMPATIBILITY.md)
+- [Threat model](https://socrambt.github.io/AI-OFFICE/THREAT_MODEL.md)
 - [Contributing](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTING.md)
 
 ## Releases

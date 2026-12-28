@@ -14,7 +14,7 @@ chosen by Codex, not by this skill.
 
 ## Steps
 
-1. Read the card under `.oficina/artifacts/<card-id>/card.md`.
+1. Read the card under `cards` in `.oficina/state.json`. If it is not there, say so and stop.
 2. Plan the work as an ordered checklist of verifiable slices.
 3. Execute each slice with the native Codex tools.
 4. Record real command output as evidence; never claim success without it.

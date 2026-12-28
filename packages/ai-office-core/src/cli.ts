@@ -12,9 +12,6 @@
 import path from "node:path"
 import process from "node:process"
 import fs from "node:fs/promises"
-import {existsSync} from 'node:fs'
-import {homedir} from 'node:os'
-import {fileURLToPath} from 'node:url'
 import {Office} from './office.js'
 import {RosterStore} from './roster.js'
 import {migrateState} from './state.js'
@@ -54,14 +51,12 @@ Comandos:
   report               Genera la tarjeta de reporte compartible (report-card.md)
   audit [cardId]       Audita una card: artefactos, gates, review
   verify               Corre los gates de todas las cards en review
-  install              Instala skill, agentes y comando en un directorio de OpenCode
   catalog              Lista el catálogo de roles disponible
   reset [--force]      Borra el estado de la corrida
 
 Opciones:
   --directory <path>     Directorio del proyecto (default: cwd)
   --agency-root <path>   Raíz del repo agency-agents
-  --target <path>        Destino de install (default: ~/.config/opencode)
   --json                 Salida en JSON
   --force                No pedir confirmación (para reset)
   --force-new-run        Crear nueva corrida aunque exista estado corrupto (para init)
@@ -117,6 +112,7 @@ async function main(): Promise<number> {
           const { shortId } = await import("./fsx.js")
           state = createRun(objective ?? "", shortId("run"), DEFAULT_LIMITS)
           await office.saveState(state)
+          await office.discardCorruptState()
         } else {
           throw err
         }
@@ -390,101 +386,6 @@ async function main(): Promise<number> {
         process.stdout.write(`    ${agent.displayName} — ${agent.capabilities.slice(0, 8).join(", ")}\n`)
       }
       process.stdout.write("\n")
-      return 0
-    }
-
-    case "install": {
-      // Instala los assets del protocolo (skill + agentes + comando) en el
-      // directorio de configuración de OpenCode.
-      const target = path.resolve(arg("target") ?? path.join(homedir(), ".config", "opencode"))
-      const packageRoot = path.resolve(fileURLToPath(import.meta.url), "..", "..")
-
-      // Los assets pueden vivir en packageRoot directamente (npm install global)
-      // o en packages/ai-office-cli/assets/ (monorepo dev).
-      const assetsRoot = (() => {
-        const direct = packageRoot
-        if (existsSync(path.join(direct, "skills", "oficina"))) return direct
-        // monorepo: subir hasta la raíz y buscar en ai-office-cli/assets
-        const monoAssets = path.resolve(packageRoot, "..", "ai-office-cli", "assets")
-        if (existsSync(path.join(monoAssets, "skills", "oficina"))) return monoAssets
-        // último intento: raíz del monorepo/skills
-        const monoRoot = path.resolve(packageRoot, "..", "..")
-        if (existsSync(path.join(monoRoot, "skills", "oficina"))) return monoRoot
-        return direct
-      })()
-
-      const installed: string[] = []
-      const skipped: string[] = []
-
-      // Skill
-      const skillSrc = path.join(assetsRoot, "skills", "oficina")
-      const skillDst = path.join(target, "skills", "oficina")
-      if (existsSync(skillSrc)) {
-        await fs.cp(skillSrc, skillDst, { recursive: true, force: true })
-        installed.push(path.join(target, "skills", "oficina"))
-      } else {
-        skipped.push("skills/oficina (no encontrado en el paquete)")
-      }
-
-      // Agentes
-      const agentsSrc = path.join(assetsRoot, "agents")
-      const agentsDst = path.join(target, "agents")
-      if (existsSync(agentsSrc)) {
-        await fs.mkdir(agentsDst, { recursive: true })
-        const files = (await fs.readdir(agentsSrc)).filter((f) => f.endsWith(".md"))
-        for (const file of files) {
-          await fs.copyFile(path.join(agentsSrc, file), path.join(agentsDst, file))
-        }
-        installed.push(`${agentsDst} (${files.length} agentes)`)
-      } else {
-        skipped.push("agents/ (no encontrado en el paquete)")
-      }
-
-      // Comando (office.md es el primario, oficina.md es el alias deprecado)
-      for (const cmdName of ["office", "oficina"]) {
-        const cmdSrc = path.join(assetsRoot, "commands", `${cmdName}.md`)
-        const cmdDst = path.join(target, "commands", `${cmdName}.md`)
-        if (existsSync(cmdSrc)) {
-          await fs.mkdir(path.dirname(cmdDst), { recursive: true })
-          await fs.copyFile(cmdSrc, cmdDst)
-          installed.push(cmdDst)
-        } else {
-          skipped.push(`commands/${cmdName}.md (no encontrado en el paquete)`)
-        }
-      }
-
-      // Entry point del plugin
-      //
-      // Para OpenCode v2 el entry tiene que resolver el paquete en runtime:
-      // el loader de v2 no resuelve bare specifiers desde
-      // ~/.config/opencode/plugins/. El archivo `plugin-entry.js` hace esa
-      // busqueda y lo importa por ruta absoluta.
-      const pluginDir = path.join(target, "plugins")
-      await fs.mkdir(pluginDir, { recursive: true })
-      const pluginEntry = path.join(pluginDir, "oficina.js")
-      const entrySrc = path.join(packageRoot, "dist", "pluginEntry.js")
-      if (existsSync(entrySrc)) {
-        await fs.copyFile(entrySrc, pluginEntry)
-      } else {
-        // Fallback: el paquete se instalo sin compilar. Se escribe un
-        // import directo, que es lo que funciona en v1.
-        await fs.writeFile(
-          pluginEntry,
-          'export { default } from "oficina-opencode"\n',
-          "utf8",
-        )
-      }
-      installed.push(pluginEntry)
-
-      emit(json, { ok: true, target, installed, skipped })
-      if (!json) {
-        process.stdout.write(`\n✅ Instalado en ${target}\n\n`)
-        for (const item of installed) process.stdout.write(`  + ${item}\n`)
-        for (const item of skipped) process.stdout.write(`  - ${item} (omitido)\n`)
-        process.stdout.write(
-          `\nRecordá setear \`experimental.subagent_depth: 3\` en ${path.join(target, "opencode.json")}\n\n`,
-        )
-      }
       return 0
     }
 

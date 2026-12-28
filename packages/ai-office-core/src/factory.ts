@@ -447,7 +447,7 @@ function generateAgentBody(
     "Implement code incrementally. Run tests and type checks after every logical change.",
     "",
     "### Step 4: Verify and Hand Off",
-    "Execute technical gates (build, lint, test, security scan). Generate `evidence.md` and `handoff.md`, then submit with `oficina_submit`.",
+    "Execute technical gates (build, lint, test, security scan). Generate `evidence.md` and `handoff.md`, record each acceptance criterion with `oficina_evidence` (action=add), then submit with `oficina_submit`.",
     "",
     "## Your Communication Style",
     "",

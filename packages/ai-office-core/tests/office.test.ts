@@ -184,9 +184,12 @@ describe("Ciclo completo de la oficina", () => {
       ranAt: new Date().toISOString(),
     }
 
+    card.state = "review"
+    await office.saveState(state)
+
     const closed = await office.closeCard(state, "T-00", gates)
     expect(closed.ok).toBe(false)
-    expect(closed.reason).toMatch(/evidence-required-before-done/)
+    expect(closed.reason).toMatch(/evidencia incompleta/)
     expect(state.cards["T-00"]!.state).not.toBe("done")
   })
 

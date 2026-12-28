@@ -17,298 +17,67 @@ uses the `proof-of-done` skill (instructions only).
 
 ## Architecture
 
-### Host Adapter Pattern
+The core engine (`ai-office-core`) has no platform SDKs. Host integration goes through the `HostAdapter` interface (`packages/ai-office-core/src/host/HostAdapter.ts`). Only `initialize` and `shutdown` are required; the other methods are optional capabilities.
 
-The core engine (`ai-office-core`) has **ZERO platform dependencies**. All platform integration goes through the `HostAdapter` interface (13 methods).
+| Package | How it integrates |
+|---|---|
+| `ai-office-host-opencode` | OpenCode plugin API (`src/OpenCodeAdapter.ts`, peer `@opencode/plugin`). Registers the `oficina_*` tools and hooks. |
+| `ai-office-host-claudecode` | Plugin with hooks (`hooks/office.mjs`) for the test gate and subagent limits. `src/ClaudeCodeAdapter.ts` runs the `claude` CLI. |
+| `ai-office-host-codex` | Plugin (skill and `SessionStart` hook). `src/CodexAdapter.ts` runs `codex exec --json`. |
+| `ai-office-host-antigravity` | Plugin (skill, rules, agent, hooks). `src/AntigravityAdapter.ts` runs `agy -p`. |
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    ai-office-core                          │
-│  Office, OfficeFactory, State, Cards, Gates, Bus, Roster   │
-│  ZERO platform SDKs                                         │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ HostAdapter Interface (13 methods)
-        ┌──────────────────┼──────────────────┐
-        ▼                  ▼                  ▼
-┌───────────────┐  ┌───────────────┐  ┌───────────────┐
-│ OpenCode      │  │ Claude Code   │  │ Codex         │
-│ Adapter       │  │ Adapter       │  │ Adapter       │
-│ (ctx API)     │  │ (Anthropic)   │  │ (JSON-RPC)    │
-└───────────────┘  └───────────────┘  └───────────────┘
-        ▼                  ▼                  ▼
-┌───────────────┐  ┌───────────────┐  ┌───────────────┐
-│ Antigravity   │  │ (retired)     │  │ (retired)     │
-│ Adapter       │  │ Adapter       │  │ Adapter       │
-│ (agy CLI)     │  │ not install.  │  │ not install.  │
-└───────────────┘  └───────────────┘  └───────────────┘
-```
+Codex and Antigravity are not verified against their real CLIs.
 
 ## Commands
 
 ```bash
-# Build all packages
-npm run build
-
-# Type check all packages
+npm ci               # install
+npm run build        # all packages (Turbo)
 npm run typecheck
-
-# Run tests
-npm run test
-
-# Run tests with coverage
-npm run coverage
-
-# Lint
 npm run lint
-
-# Dev mode (watch)
-npm run dev
-
-# Smoke test
-npm run smoke
+npm test             # all packages
+npm run test:watch
+npm run coverage     # ai-office-core report
+npm run docs:check   # generated facts and doc rules (docs:sync regenerates)
+npm run smoke        # engine smoke run, no host
+npm run clean
+npx knip --exclude exports,types,files
 ```
 
-## Package Structure
+One package: `npm test -w ai-office-host-opencode` (build first).
 
-### ai-office-core
-- **Entry**: `src/index.ts`
-- **Host Layer**: `src/host/` (HostAdapter, AdapterFactory, PlatformType)
-- **Core Modules**: Office, OfficeFactory, State, Cards, Gates, Bus, Roster, Leases, Tools
-- **No platform SDKs** - only peerDependencies in adapters
+## Layout
 
-### ai-office-host-opencode
-- **Entry**: `src/OpenCodeAdapter.ts`
-- **Dependencies**: `ai-office-core`, `zod`
-- **Peer**: `@opencode/plugin`
-- **Contains**: All plugin logic (spawner, mesa render, hooks, tripwire, auto-continuation)
-
-### ai-office-host-codex
-- **Entry**: `src/CodexAdapter.ts`
-- **Dependencies**: `ai-office-core`, `zod`
-- **Protocol**: JSON-RPC over stdio
-
-### ai-office-host-claudecode
-- **Entry**: `src/ClaudeCodeAdapter.ts`
-- **Dependencies**: `ai-office-core`, `@anthropic-ai/sdk`, `zod`
-
-### ai-office-host-antigravity
-- **Entry**: `src/AntigravityAdapter.ts`
-- **Dependencies**: `ai-office-core`, `zod`
-- **CLI**: `agy`
-
-### ai-office-cli
-- **Entry**: `src/index.ts`
-- **Dependencies**: `ai-office-core`, `commander`, `chalk`, `ora`, `inquirer`
-- **Bin**: `ai-office` (published to npm as `ai-office-cli`)
-
-## Development Workflow
-
-### 1. Make Changes
-```bash
-# Edit source files in packages/*/src/
+```
+packages/<name>/src/        TypeScript sources
+packages/<name>/tests/      Vitest tests
+packages/ai-office-core/src/
+├── index.ts                barrel export
+├── host/                   HostAdapter, AdapterFactory, PlatformType
+├── hooks/                  plugin hooks
+├── tools/                  tool definitions
+└── office.ts, state.ts, gates.ts, bus.ts, ...
 ```
 
-### 2. Build
-```bash
-npm run build
-```
+Shared TypeScript config: `packages/ai-office-core/tsconfig.base.json` (ES2023, `strict`, `noUncheckedIndexedAccess`). Turbo tasks are in `turbo.json`.
 
-### 3. Type Check
-```bash
-npm run typecheck
-```
+## CI
 
-### 3. Test
-```bash
-npm run test
-npm run test:watch  # Watch mode
-```
+`.github/workflows/ci.yml` runs: typecheck, lint and build (Node 22 and 24), tests (Node 22 and 24 on Linux, Windows and macOS; macOS on Node 22 only), a smoke job per host, per-package checks, coverage (report only, no enforced minimum), Semgrep and `npm audit --omit=dev`, Knip, docs check, and a release dry run on `main`.
 
-### 4. Coverage
-```bash
-npm run coverage
-```
+## Releases
 
-### 5. Lint
-```bash
-npm run lint
-```
-
-## Testing
-
-### Unit Tests
-```bash
-npm run test
-```
-
-### Integration Tests
-```bash
-# Test specific adapter
-cd packages/ai-office-host-opencode
-npm run test
-```
-
-### E2E Tests
-```bash
-npm test
-```
-
-## TypeScript Config
-
-### Base Config (`packages/ai-office-core/tsconfig.base.json`)
-- Target: ES2023
-- Module: ESNext
-- ModuleResolution: Bundler
-- Strict: true
-- exactOptionalPropertyTypes: false
-
-### Package Configs
-Each package extends base config with:
-- `outDir: "./dist"`
-- `rootDir: "./src"`
-- `declaration: true`
-- `moduleResolution: NodeNext`
-
-## Turborepo Pipeline
-
-```json
-{
-  "pipeline": {
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
-    "typecheck": { "dependsOn": ["^typecheck"] },
-    "lint": { "dependsOn": ["^lint"] },
-    "test": { "dependsOn": ["^build"], "outputs": ["coverage/**"] }
-  }
-}
-```
-
-## CI/CD
-
-### GitHub Actions Matrix
-- **Node**: 22, 24
-- **OS**: ubuntu-latest, windows-latest, macos-latest
-- **Platforms (native)**: opencode, claude-code, codex, antigravity
-
-### Gates (All Must Pass)
-1. TypeCheck (Node 22, 24)
-2. Lint (Node 22, 24)
-3. Test (Node 22, 24 × OS × Platform)
-4. Build (Node 22, 24)
-5. Coverage (≥90% core, ≥80% adapters)
-6. Security (Semgrep)
-7. Knip (dead code)
-8. Docs Check
-
-## Versioning
-
-### Changesets
-```bash
-# Create changeset
-npx changeset
-
-# Version bump
-npx changeset version
-
-# Publish
-npm publish --access public
-```
-
-### Version Policy
-- **Core**: Minor for new features, patch for fixes
-- **Adapters**: Minor for new features, patch for fixes
-- **CLI**: Minor for new commands, patch for fixes
-- **All packages versioned independently**
+See "Release Process" in `DEVELOPING.md`. The root package is private; `publish.yml` publishes each workspace. Version 5.3.0 was published manually and has no provenance.
 
 ## Code Standards
 
-### TypeScript
-- Strict mode enabled
-- No `any` without justification
-- Proper error handling with typed errors
-- Use `type` over `interface` for unions
+- TypeScript strict mode.
+- No `any` without justification.
+- Typed errors.
 
-### File Organization
-```
-src/
-├── index.ts              # Barrel export
-├── host/                 # Host adapter layer
-│   ├── index.ts
-│   ├── PlatformType.ts
-│   ├── HostAdapter.ts
-│   └── AdapterFactory.ts
-├── core/                 # Core modules
-│   ├── office.ts
-│   ├── officeFactory.ts
-│   ├── state.ts
-│   ├── cards.ts
-│   └── ...
-├── hooks/                # Plugin hooks
-└── tools/                # Tool definitions
-```
+## Adding an Adapter
 
-## Adding a New Adapter
-
-1. Create package: `packages/ai-office-host-<name>/`
-2. Implement `HostAdapter` interface (12 methods)
-3. Add `registerAdapter('<name>', createAdapter)`
-4. Add package.json with peerDependencies
-5. Add to turbo.json pipeline
-6. Add to CI matrix
-7. Write README and tests
-
-## Common Issues
-
-### Build Fails
-```bash
-# Clear cache
-rm -rf node_modules package-lock.json dist
-npm install
-npm run build
-```
-
-### Type Errors
-```bash
-# Check specific package
-cd packages/ai-office-core
-npm run typecheck
-```
-
-### Test Failures
-```bash
-# Run specific test file
-npx vitest run tests/specific.test.ts
-```
-
-### Dependency Conflicts
-```bash
-# Use legacy peer deps
-npm install --legacy-peer-deps
-```
-
-## Useful Commands
-
-```bash
-# Build all
-npm run build
-
-# Type check all
-npm run typecheck
-
-# Test all
-npm run test
-
-# Coverage report
-npm run coverage
-
-# Lint all
-npm run lint
-
-# Dev mode (watch)
-npm run dev
-
-# Smoke test
-npm run smoke
-
-# Clean
-npm run clean  # if defined
-```
+1. Create `packages/ai-office-host-<name>/`.
+2. Implement `HostAdapter` and call `registerAdapter('<name>', createAdapter)`.
+3. Add it to the CLI, to the CI matrices in `ci.yml` and `publish.yml`, and to `PUBLIC_PKGS` in `scripts/check-docs.ts`.
+4. Add a README, a LICENSE and tests.

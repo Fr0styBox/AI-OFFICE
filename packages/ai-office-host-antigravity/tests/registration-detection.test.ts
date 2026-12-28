@@ -116,7 +116,7 @@ describe('verify.mjs Stop hook performs REAL gate verification', () => {
     const r = runVerify(root)
     expect(r.status).toBe(0)
     const out = JSON.parse(r.stdout)
-    expect(out.decision).toBe('block')
+    expect(out.decision).toBe('continue')
     expect(out.reason).toContain('pending')
   })
 
@@ -124,7 +124,7 @@ describe('verify.mjs Stop hook performs REAL gate verification', () => {
     const root = makeOffice({ pendingGates: [], cards: { 'T-01': { state: 'in_progress', result: null } } })
     const r = runVerify(root)
     const out = JSON.parse(r.stdout)
-    expect(out.decision).toBe('block')
+    expect(out.decision).toBe('continue')
     expect(out.reason).toContain('T-01')
   })
 

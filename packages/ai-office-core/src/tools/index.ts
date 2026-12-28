@@ -233,7 +233,12 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         const updated = await off.savePlan(state, args.cards as never, {
           mode: args.mode,
           maxParallelAgents: args.maxParallelAgents ?? args.maxAgents,
+          objective: args.objective,
         })
+        const roster = await off.loadRoster(updated.runId)
+        const coordinator = ctx.agent && roster.agents[ctx.agent]?.canDelegate
+          ? ctx.agent
+          : Object.values(roster.agents).find((a) => a.canDelegate)?.id
         const active = off.countActiveWorkers(updated)
         const cap = updated.maxParallelAgents ?? 2
         const lines = [
@@ -251,6 +256,9 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
                 ? " (flag --maxagents deprecado → max-parallel-agents)"
                 : " (default 2 — pasá --max-parallel-agents para cambiarlo)"),
           "",
+          ...(coordinator
+            ? [`**agentId del coordinador: \`${coordinator}\`** (usalo en \`oficina_dispatch\` y demás tools de coordinación).`]
+            : []),
           `Siguiente paso: llamá \`oficina_assign\` para tomar la primera card.`,
         ]
         return {
@@ -376,7 +384,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             `**Tus peers:** ${entry?.capabilities.join(", ") ?? "—"}`,
             `**Revisor:** ${card.reviewer ?? "—"} (no sos vos)`,
             "",
-            "Escribí tu trabajo, y cuando termines llamá `oficina_submit` con el handoff y la evidencia real.",
+            "Escribí tu trabajo, y cuando termines registrá cada criterio de aceptación con `oficina_evidence` (action=add, requirementIndex, kind, ref) y después llamá `oficina_submit` con el handoff y la evidencia real.",
           ].join("\n"),
           metadata: { cardId: card.id, type: card.type },
         }
@@ -725,28 +733,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
-        const state = await off.loadState()
-        const card = state.cards[args.cardId]
-
-        state.escalations.push({
-          id: `esc-${state.escalations.length + 1}`,
-          cardId: args.cardId,
-          at: new Date().toISOString(),
-          cause: args.cause,
-          attempts: card ? [{ iteration: card.attempts, summary: card.result ?? "sin detalle" }] : [],
-          options: args.options.map((o, i) => ({ id: `o${i + 1}`, label: o.label, tradeoff: o.tradeoff })),
-          recommendation: args.recommendation,
-          status: "open",
-        })
-        state.decisions.push({
-          at: new Date().toISOString(),
-          cardId: args.cardId,
-          decision: "escalated",
-          reason: args.cause,
-          actor: args.agentId,
-        })
-        if (card) card.state = "escalated"
-        await off.saveState(state)
+        await off.escalate(args.cardId, args)
 
         return {
           title: `Escalado: ${args.cardId}`,
@@ -923,7 +910,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         "de arranque de cada uno. Los complementos del panel quedan disponibles como pares para pedir ayuda. " +
         "Usá esto UNA vez, después de `oficina_plan`: es el momento en que el equipo se forma.",
       args: {
-        agentId: z.string().describe("Tu id de agente (debe ser integrator/commander)."),
+        agentId: z.string().describe("Tu id de agente: el 'agentId del coordinador' que imprime oficina_plan (con canDelegate)."),
         maxAgents: z
           .number()
           .int()
@@ -1400,19 +1387,10 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         }
 
         if (args.action === "release") {
-          // Buscar la sesión del agente actual
-          let targetSession: string | null = null
-          for (const [sid, s] of Object.entries(state.sessions)) {
-            if (s.agentId === args.agentId) {
-              targetSession = sid
-              break
-            }
-          }
+          const targetSession = await off.releaseAgent(args.agentId)
           if (!targetSession) {
             return { title: "No se encontró sesión", output: `No hay sesión activa para el agente ${args.agentId}` }
           }
-          off.releaseSession(state, targetSession)
-          await off.saveState(state)
           return {
             title: "Binding liberado",
             output: `Sesión ${targetSession} desvinculada de su card. El agente ${args.agentId} ya no tiene scope restringido.`,
@@ -1732,7 +1710,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             const agentEntry = roster.agents[args.agentId]
             if (agentEntry && agentEntry.state === "working" && !agentEntry.currentCard) {
               await off.setAgentState(state, args.agentId, "idle_available")
-              await off.saveState(state)
             }
             resultOutput = `⏸ **Idle justificado.**\n\nJustificación: ${args.justification}\n\nSeguí atento al inbox y la mesa.`
             metadata = { action: "STAY_IDLE", justification: args.justification }
@@ -1785,12 +1762,26 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
       ...t,
       execute: (async (args: unknown, ctx: { directory: string; sessionID: string; agent: string; messageID: string }) => {
         const off = officeOf(ctx)
+        await off.ensureReady()
         try { await bootstrapIntegratorIfNeeded(off, ctx.agent) } catch { /* best-effort */ }
-        return t.execute(args as never, ctx)
+        return t.execute((await resolveCoordinatorAlias(off, args, ctx.agent)) as never, ctx)
       }) as never,
     }
   }
   return wrapped
+}
+
+/**
+ * Las instrucciones nombran al coordinador "commander"/"integrator", pero su
+ * ficha se despliega con el nombre del agente del host (p. ej. "build").
+ */
+async function resolveCoordinatorAlias(off: Office, args: unknown, hostAgent: string): Promise<unknown> {
+  const agentId = (args as { agentId?: unknown } | null)?.agentId
+  if ((agentId !== "commander" && agentId !== "integrator") || !hostAgent) return args
+  const state = await off.loadState()
+  const roster = await off.loadRoster(state.runId)
+  if (roster.agents[agentId] || !roster.agents[hostAgent]?.canDelegate) return args
+  return { ...(args as object), agentId: hostAgent }
 }
 
 function safeJson(text: string): Record<string, unknown> {

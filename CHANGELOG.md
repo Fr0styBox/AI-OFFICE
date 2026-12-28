@@ -1,4 +1,34 @@
 
+## [Unreleased]
+
+Not published to npm. The 5.3.0 packages still have the bugs listed under Fixed.
+
+### Changed
+- A card reaches done only after `oficina_submit`, an approved `oficina_review` and `oficina_gate`, with evidence per acceptance criterion (`oficina_evidence`). `oficina_review` and `oficina_gate` reject a card that is not in review. A new delivery needs a new review.
+- A new plan over a finished run starts empty; old cards, evidence and leases move to `.oficina/history/`.
+- A `.oficina/` folder is no longer created just by opening a project in OpenCode.
+- The OpenCode coordinator cannot edit files while it planned or dispatched a run with open cards, or while a worker with an open card is alive. `oficina_stop` with `action="halt"` releases it.
+- `ai-office install` now prints the next steps. OpenCode installs to `~/.config/opencode` or `<dir>/.opencode/` and creates a `package.json` there if missing. OpenCode and Claude Code default to the personal install.
+- `ai-office config` lists install locations without `--list`.
+- Antigravity `Stop` hook answers `continue` (was `block`), reads `workspacePaths`, and stops asking after a user cancel, an error, a halted run or repeated continuations.
+
+### Fixed
+- A run could not close while a worker was bound to a card.
+- A card could reach done without a review.
+- OpenCode never spawned subagents.
+- `ai-office run` failed on every host. For OpenCode it is now rejected with a message.
+- Codex adapter: removed the dead default model, fixed CLI arguments and failure detection, and run the Windows `codex.cmd` shim without a shell.
+- Antigravity adapter: fixed `agy` arguments (`-p`, system prompt), and only `status: "SUCCESS"` counts as success.
+- Codex `SessionStart` hook: reads `cwd`, returns `additionalContext`, and quotes the script path.
+- Codex installer: an unreadable or invalid `marketplace.json` now aborts the install instead of being overwritten.
+- Claude Code: a failed or hook-denied delegation frees its slot at once (one you deny at the prompt, after 60 seconds), `--maxtotal` counts only started subagents, the gate waits for background subagents, and `--gate` accepts smart quotes and `\"`, with an error when it cannot be read.
+- A failed subagent spawn releases its binding and lease.
+
+### Removed
+- `install` command of the `ai-office-core` CLI.
+- `-c/--config-dir` and `-v/--verbose` options of `ai-office`, which did nothing.
+- Unused CLI assets, example `opencode.json`, a duplicate Knip config and stale internal work logs under `skills/`.
+
 ## [5.3.0] - 2026-12-28
 
 ### Added

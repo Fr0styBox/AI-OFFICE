@@ -17,4 +17,4 @@ The user starts an enforced run with:
 
 Hooks enforce these. Only the user can start a run; suggest the command, do not claim the limits are active without it.
 
-If `.oficina/artifacts/<card-id>/card.md` exists and the user asks to work that card, read it, stay inside its scope, record real command output as evidence and do not self-approve.
+If `.oficina/state.json` has the card under `cards` and the user asks to work it, read it, stay inside its scope, record real command output as evidence and do not self-approve.

@@ -333,6 +333,7 @@ export function createScopeGuardHook(office: Office, options: ScopeGuardOptions 
     if (!isFileWrite && !isShell && !isDelegate) return
 
     try {
+      if (!(await office.openExisting())) return
       const state = await office.loadState()
       const scopeResult = await resolveScopeCard(state, input.sessionID, options)
 

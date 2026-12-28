@@ -1,174 +1,77 @@
 # ai-office-core
 
-AI-OFFICE Core Engine - Platform-agnostic agent orchestration.
+The platform-independent engine of [AI-OFFICE](https://github.com/SOCRAMbt/AI-OFFICE#readme). It has one runtime dependency (`zod`) and no dependency on any platform SDK.
 
-## Overview
+Most users want [`ai-office-cli`](https://www.npmjs.com/package/ai-office-cli) instead.
 
-The core engine contains all business logic for:
-- Agent orchestration and lifecycle
-- Card/task management with DAG dependencies
-- Quality gates (technical, security, requirements)
-- Scope enforcement and tripwire detection
-- State persistence and recovery
-- Inter-agent communication (bus)
-- Roster and lease management
+## What it does
 
-The core has **ZERO dependencies on platform SDKs**. Platform integration is done via the HostAdapter interface.
+- Cards with dependencies, stored in `.oficina/state.json`
+- Quality gates: technical (build, typecheck, lint, test, diff), security (secrets, dependencies) and requirements (evidence per acceptance criterion)
+- Scope guard and tripwire detection
+- Message bus, roster and leases between agents
+- The `oficina_*` tool definitions (`buildTools`) that a host adapter registers
 
-## Installation
+In the current source, a card is `done` only after an approved review of the submission, evidence for each acceptance criterion and a passing gate. Published 5.3.0 does not enforce the review; see the [CHANGELOG](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/packages/ai-office-core/CHANGELOG.md).
+
+## Install
 
 ```bash
 npm install ai-office-core
 ```
 
-## Quick Start
+Requires Node.js 22 or later. ESM only.
+
+## Quick start
+
+This creates a run with one card. It needs no host adapter.
 
 ```typescript
-import { OfficeFactory, createAutoAdapter } from 'ai-office-core';
+import { OfficeFactory } from 'ai-office-core';
 
-// Auto-detect platform and create adapter
-const adapter = await createAutoAdapter({ projectRoot: process.cwd() });
+const office = new OfficeFactory().getPrimary(process.cwd());
+await office.init(); // creates .oficina/
 
-// Create office factory with adapter
-const factory = new OfficeFactory({ host: adapter });
-const office = factory.getPrimary(process.cwd());
-
-await office.init();
-
-// Save a plan
-const state = await office.loadState();
+const state = await office.loadState('Add feature X');
 await office.savePlan(state, [
   {
-    title: "Implement feature X",
-    type: "implementation",
-    acceptance: ["Tests pass", "Code compiles"],
-    gate: "npm test && npm run build"
-  }
+    title: 'Implement feature X',
+    type: 'implementation',
+    acceptance: ['Tests pass'],
+    gate: 'npm test',
+  },
 ]);
 ```
 
-## Architecture
+## Host adapters
 
-### Host Adapter Pattern
+`ai-office-core/host` exports the `HostAdapter` interface and `AdapterFactory`. Only `initialize` and `shutdown` are required; the other methods (sessions, subagents, scope check, model, files, commands) are optional capabilities.
 
-The core engine depends ONLY on the `HostAdapter` interface:
-
-```typescript
-interface HostAdapter {
-  // Session Management
-  createSession(config: SessionConfig): Promise<Session>;
-  promptSession(sessionId: string, prompt: string, options?: PromptOptions): Promise<SessionResult>;
-
-  // Tools & Scope
-  getAvailableTools(): Tool[];
-  checkScope(path: string, operation: 'read' | 'write' | 'exec'): Promise<ScopeResult>;
-
-  // Subagent Management
-  spawnSubagent(config: SubagentConfig): Promise<Subagent>;
-  getSubagentResult(subagentId: string): Promise<SubagentResult>;
-
-  // Model Management
-  getModel(): ModelConfig;
-  setModel(model: ModelConfig): void;
-
-  // Lifecycle
-  initialize(config: InitConfig): Promise<void>;
-  shutdown(): Promise<void>;
-
-  // Utilities
-  readFile(path: string): Promise<string>;
-  writeFile(path: string, content: string): Promise<void>;
-  execCommand(cmd: string, args: string[]): Promise<ExecResult>;
-}
-```
-
-### AdapterFactory
-
-Central registry for platform adapters:
+Each adapter package registers itself when imported, so import it before asking the factory for it:
 
 ```typescript
 import { AdapterFactory } from 'ai-office-core/host';
+import 'ai-office-host-claudecode';
 
-// Auto-detect and create adapter
-const adapter = await AdapterFactory.detectAndCreate({ projectRoot: process.cwd() });
-
-// Or explicitly create
-const adapter = await AdapterFactory.create('opencode', { projectRoot: process.cwd() });
-
-// Register custom adapter
-AdapterFactory.registerAdapter('my-platform', createMyAdapter);
+const adapter = await AdapterFactory.create('claude-code', { projectRoot: process.cwd() });
 ```
 
-### Platform Auto-Detection
+`AdapterFactory.detectAndCreate` picks the host from environment variables:
 
-The factory auto-detects the platform from environment variables:
+| Host | Environment variables |
+|------|-----------------------|
+| Antigravity | `ANTIGRAVITY_SESSION_ID`, `ANTIGRAVITY_CLI` |
+| OpenCode | `OPENCODE_CONFIG_DIR`, `OPENCODE_SESSION_ID` |
+| Codex | `CODEX_SESSION_ID` |
+| Claude Code | `CLAUDE_CODE_ENTRYPOINT` |
 
-| Platform | Env Var Detected |
-|----------|------------------|
-| OpenCode | OPENCODE_CONFIG_DIR, OPENCODE_SESSION_ID |
-| Codex | CODEX_SESSION_ID |
-| Claude Code | CLAUDE_CODE_ENTRYPOINT |
-| Antigravity | ANTIGRAVITY_SESSION_ID, ANTIGRAVITY_CLI |
+The OpenCode adapter only works inside OpenCode, which provides the plugin context.
 
-## Core Classes
+## Links
 
-### Office
-
-Main facade that ties all modules together:
-
-```typescript
-const office = factory.getPrimary(cwd);
-await office.init();
-
-const state = await office.loadState();
-await office.savePlan(state, cards);
-```
-
-### OfficeFactory
-
-Creates one Office per working directory:
-
-```typescript
-const factory = new OfficeFactory({ host: adapter });
-const office = factory.getPrimary(cwd);
-```
-
-### State Management
-
-Cards with DAG dependencies:
-
-```typescript
-interface Card {
-  id: string;
-  title: string;
-  type: CardType;
-  state: CardState;
-  owner: string | null;
-  reviewer: string | null;
-  acceptance: string[];
-  gate: string;
-  dependsOn: string[];
-}
-```
-
-### Quality Gates
-
-Three dimensions:
-1. **Technical** - build, typecheck, lint, test, diff
-2. **Security** - secrets, dependencies
-3. **Requirements** - acceptance criteria with evidence
-
-## Testing
-
-```bash
-npm run test        # Run tests
-npm run coverage    # Run with coverage
-npm run typecheck   # TypeScript check
-```
-
-## Keywords
-
-`agent-orchestration`, `multi-agent`, `typescript`, `scope-sandbox`, `host-adapter`
+- [Architecture](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/docs/ARCHITECTURE.md)
+- [Security Policy](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/SECURITY.md)
+- [Issues](https://github.com/SOCRAMbt/AI-OFFICE/issues)
 
 ## License
 

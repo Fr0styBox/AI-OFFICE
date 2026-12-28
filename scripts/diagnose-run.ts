@@ -301,8 +301,8 @@ export async function diagnose(dir: string): Promise<DiagnoseResult> {
   console.log(`${C.azul}7. RECONCILIACIÓN${C.reset}`)
   console.log(`  ${C.gris}(estado vs artefactos vs filesystem)${C.reset}`)
   try {
-    const { reconcile } = await import("../src/core/recovery.js")
-    const { Office } = await import("../src/core/office.js")
+    const { reconcile } = await import("../packages/ai-office-core/src/recovery.js")
+    const { Office } = await import("../packages/ai-office-core/src/office.js")
     const office = new Office({ cwd: proyecto })
     await office.init()
     const report = await reconcile(office, { autoRepair: false })

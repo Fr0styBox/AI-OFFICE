@@ -49,13 +49,21 @@ interface AntigravitySessionState {
   process: ChildProcess | null;
   lastResult: string;
   lastUsage: Usage;
+  succeeded: boolean;
 }
 
-/** Best-effort shape of `agy --output-format json` output. */
+/** `agy --output-format json` envelope: https://antigravity.google/docs/cli/headless */
 interface AgyJsonResult {
-  result?: string;
-  text?: string;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  status?: string;
+  response?: string;
+  error?: string;
+  usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+}
+
+/** Executable to run; overridable so tests can point at a fake CLI. */
+export interface AgyCommand {
+  command: string;
+  prefixArgs?: string[];
 }
 
 // ============================================================================
@@ -67,6 +75,8 @@ export class AntigravityAdapter implements HostAdapter {
   private modelConfig: ModelConfig = { id: 'antigravity', provider: 'google' };
   private initialized = false;
   private cwd: string = process.cwd();
+
+  constructor(private readonly agy: AgyCommand = { command: 'agy' }) {}
 
   /** Initialize. No API key: Antigravity handles auth and model selection. */
   async initialize(config: InitConfig): Promise<void> {
@@ -88,6 +98,7 @@ export class AntigravityAdapter implements HostAdapter {
       process: null,
       lastResult: '',
       lastUsage: { input: 0, output: 0, total: 0 },
+      succeeded: false,
     });
     return {
       id: sessionId,
@@ -108,52 +119,62 @@ export class AntigravityAdapter implements HostAdapter {
   }
 
   /**
-   * Drives the native `agy` CLI in headless mode.
-   * `agy <prompt> --output-format json [--agent <name>]`.
-   * The exact flags track the Antigravity CLI; see
-   * https://antigravity.google/docs/cli/reference/
+   * Drives the native `agy` CLI in headless mode:
+   * `agy -p <prompt> --output-format json`.
+   * There is no system-prompt flag, so a system prompt is prepended to the prompt.
+   * https://antigravity.google/docs/cli/headless
    */
   private async runAgy(session: AntigravitySessionState, prompt: string, options?: PromptOptions): Promise<SessionResult> {
-    const args = [prompt, '--output-format', 'json'];
-    if (options?.systemPrompt) args.push('--append-system-prompt', options.systemPrompt);
-    const child = spawn('agy', args, { cwd: session.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
-    session.process = child;
-    let stdout = '';
-    let stderr = '';
-    child.stdout?.on('data', (data: Buffer) => { stdout += data.toString(); });
-    child.stderr?.on('data', (data: Buffer) => { stderr += data.toString(); });
+    const fullPrompt = options?.systemPrompt ? `${options.systemPrompt}\n\n${prompt}` : prompt;
+    const args = [...(this.agy.prefixArgs ?? []), '-p', fullPrompt, '--output-format', 'json'];
+    session.succeeded = false;
+    session.lastResult = '';
+    session.lastUsage = { input: 0, output: 0, total: 0 };
+    const failed = (error: string): SessionResult => ({ text: session.lastResult, status: 'failed', error, usage: session.lastUsage });
     try {
-      const [exitCode] = await Promise.race([
-        once(child, 'close'),
-        once(child, 'error').then(([error]) => { throw error; }),
-      ]);
-      const parsed = this.parseResult(stdout);
-      session.lastResult = parsed.text || stdout.trim();
-      session.lastUsage = parsed.usage;
-      if (exitCode !== 0) {
-        return { text: session.lastResult, status: 'failed', error: stderr || `agy exited with code ${exitCode}`, usage: session.lastUsage };
+      const child = spawn(this.agy.command, args, { cwd: session.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+      session.process = child;
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      child.stdout?.on('data', (data: Buffer) => { stdout.push(data); });
+      child.stderr?.on('data', (data: Buffer) => { stderr.push(data); });
+      // `once` also rejects if the child emits `error` (e.g. the binary is missing).
+      const [exitCode] = await once(child, 'close');
+      const output = Buffer.concat(stdout).toString('utf-8').trim();
+      const errorOutput = Buffer.concat(stderr).toString('utf-8').trim();
+      const envelope = this.parseResult(output);
+      session.lastResult = envelope ? envelope.response ?? '' : output;
+      const usage = envelope?.usage;
+      const input = usage?.input_tokens || 0;
+      const produced = usage?.output_tokens || 0;
+      session.lastUsage = { input, output: produced, total: usage?.total_tokens || input + produced };
+      if (exitCode !== 0 || envelope?.status !== 'SUCCESS') {
+        return failed(
+          envelope?.error
+            || errorOutput
+            || (envelope ? `agy finished with status ${envelope.status ?? 'missing'} (exit code ${exitCode})`
+              : `agy returned ${output ? 'output that is not a JSON envelope' : 'no output'} (exit code ${exitCode})`),
+        );
       }
+      session.succeeded = true;
       return { text: session.lastResult, status: 'active', usage: session.lastUsage };
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return failed(err.code === 'ENOENT'
+        ? `Could not start Antigravity: the \`agy\` CLI is not on PATH, or the working directory ${session.cwd} does not exist (${err.message})`
+        : `Could not start Antigravity: ${err.message}`);
     } finally {
       session.process = null;
     }
   }
 
-  private parseResult(output: string): { text: string; usage: Usage } {
-    const usage: Usage = { input: 0, output: 0, total: 0 };
-    const trimmed = output.trim();
-    if (trimmed) {
-      try {
-        const parsed = JSON.parse(trimmed) as AgyJsonResult;
-        usage.input = parsed.usage?.input_tokens || 0;
-        usage.output = parsed.usage?.output_tokens || 0;
-        usage.total = usage.input + usage.output;
-        return { text: parsed.result || parsed.text || '', usage };
-      } catch {
-        /* not JSON: fall through to raw text */
-      }
+  private parseResult(output: string): AgyJsonResult | null {
+    try {
+      const parsed: unknown = JSON.parse(output);
+      return parsed && typeof parsed === 'object' ? (parsed as AgyJsonResult) : null;
+    } catch {
+      return null;
     }
-    return { text: trimmed, usage };
   }
 
   // ---------------------------------------------------------------------------
@@ -173,7 +194,7 @@ export class AntigravityAdapter implements HostAdapter {
   }
 
   async checkScope(path: string, _operation: 'read' | 'write' | 'exec'): Promise<ScopeResult> {
-    const sensitivePatterns = [/\.env$/, /\.env\./, /\.npmrc$/, /\.git\/.*/, /id_rsa/, /id_ed25519/, /\.pem$/, /\.key$/];
+    const sensitivePatterns = [/\.env$/, /\.env\./, /\.npmrc$/, /\.git[\\/]/, /id_rsa/, /id_ed25519/, /\.pem$/, /\.key$/];
     if (sensitivePatterns.some((p) => p.test(path))) return { allowed: false, reason: 'Sensitive file', kind: 'sensitive_file' };
     return { allowed: true };
   }
@@ -191,8 +212,9 @@ export class AntigravityAdapter implements HostAdapter {
       process: null,
       lastResult: '',
       lastUsage: { input: 0, output: 0, total: 0 },
+      succeeded: false,
     });
-    if (config.prompt) await this.promptSession(subagentId, config.prompt);
+    if (config.prompt) await this.promptSession(subagentId, config.prompt, { systemPrompt: config.systemPrompt });
     return { sessionId: subagentId, name: config.name, status: 'starting', createdAt: new Date().toISOString() };
   }
 
@@ -201,7 +223,7 @@ export class AntigravityAdapter implements HostAdapter {
     return {
       sessionId: subagentId,
       result: sub?.lastResult || '',
-      success: Boolean(sub),
+      success: sub?.succeeded ?? false,
       completedAt: new Date().toISOString(),
       usage: sub?.lastUsage || { input: 0, output: 0, total: 0 },
     };

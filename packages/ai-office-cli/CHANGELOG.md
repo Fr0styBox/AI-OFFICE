@@ -1,6 +1,35 @@
 # ai-office-cli
 
-## 5.2.0
+## Unreleased
+
+Not published to npm yet: 5.3.0 does not contain these changes.
+
+### Changed
+- `install` prints the remaining manual steps for every host.
+- The global options `--config-dir` and `--verbose`, which did nothing, were removed.
+- `config` lists install locations without `--list`.
+
+### Fixed
+- `run` failed on every host. It now works through the `claude`, `codex` or `agy` CLI and says it is not available for OpenCode.
+- `install --platform codex` could overwrite an unreadable or invalid `marketplace.json`. It now stops and changes nothing.
+- `--target ~` and `~/path` are expanded by the CLI.
+- The generated OpenCode plugin no longer creates `.oficina/` in projects with no run.
+
+## 5.3.0 - 2026-12-28
+
+### Fixed
+- `install --platform claude-code` generated hooks that called `npx ai-office`, a package this project does not own.
+- The `ai-office` bin entry is kept when publishing with newer npm versions.
+- `install --platform antigravity --target ~` installs to the global folder when the shell has already expanded `~`.
+
+### Removed
+- The `ai-office hook` command.
+
+Earlier 5.0.x releases are described in the [root changelog](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CHANGELOG.md).
+
+## 5.2.0 (never published to npm)
+
+Historical entry. Its host verification table overstated what had been tested; see each package README for the current status.
 
 ### Minor Changes
 

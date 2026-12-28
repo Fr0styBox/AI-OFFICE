@@ -181,11 +181,6 @@ jobs:
         run: npm run build
       - name: Run tests with coverage
         run: npm run coverage
-      - name: Check coverage thresholds
-        run: |
-          # This will be verified by vitest coverage thresholds
-          echo "Coverage check completed"
-
   security:
     name: Security Scan
     runs-on: ubuntu-latest
@@ -271,7 +266,7 @@ jobs:
       # No publica nada; solo prueba que un consumidor externo puede instalar y usar.
       - name: Verify consumer install (no publish)
         run: npm run verify:consumer
-      # La publicación real vive en publish.yml (OIDC + environment protegido).
+      # La publicación real vive en publish.yml (environment "npm", sin reglas de protección hoy).
       # Aquí solo probamos que cada workspace público empaquete y que el
       # tarball no arrastre `workspace:*` ni versiones no publicadas.
       - name: Pack dry-run de workspaces públicos

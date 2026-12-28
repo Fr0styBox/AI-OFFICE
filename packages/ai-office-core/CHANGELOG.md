@@ -1,6 +1,33 @@
 # ai-office-core
 
-## 5.2.0
+## Unreleased
+
+Not published to npm yet: 5.3.0 does not contain these changes.
+
+### Changed
+- A card reaches `done` only from `review`, with an approved review of the current submission (`oficina_review`) and evidence for every acceptance criterion (`oficina_evidence`).
+- A test script made of bare asserts must print a readable count such as `1 passed`, or the test gate is reported as `not_run`.
+- The `install` command of the internal core CLI was removed. Use `ai-office-cli`.
+
+### Fixed
+- A run could not close while a worker was bound to a card, and a card could reach `done` without review.
+- Hooks no longer create `.oficina/` in projects that have no run.
+- A new plan on a finished run archives the old cards and evidence instead of reusing them.
+- A quarantined (corrupt) `state.json` is no longer silently replaced by a new run.
+- Empty-test detection no longer reads version numbers or the npm script echo as a test count.
+- The diff gate is not applicable in a repository with no commits.
+- Quoted `>` in shell commands is no longer treated as a file redirect.
+
+## 5.3.0 - 2026-12-28
+
+### Changed
+- Version aligned with the rest of the 5.3.0 release. See the [root changelog](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CHANGELOG.md) for the release notes.
+
+Earlier 5.0.x releases are described in the [root changelog](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CHANGELOG.md).
+
+## 5.2.0 (never published to npm)
+
+Historical entry. Its host verification table overstated what had been tested; see each package README for the current status.
 
 ### Minor Changes
 

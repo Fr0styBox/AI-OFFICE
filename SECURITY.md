@@ -16,40 +16,30 @@ AI-OFFICE is a multi-host agent orchestration framework. This policy covers:
 - Host adapters: OpenCode, Claude Code, Codex, Antigravity
 
 ## Residual Risks
-1. **Host-dependent risks**: Each host (OpenCode, Claude Code, Codex, Antigravity) has its own threat model. AI-OFFICE gates verify results but DO NOT replace OS-level sandboxing.
-2. **Process execution**: CLI adapters use child_process with `shell:false`, AbortSignal, tree kill. However, a compromised host binary could bypass AI-OFFICE controls.
-3. **Scope enforcement**: Central sandbox (canonicalization, symlinks) blocks out-of-scope writes. Bug in substring matching (fixed in v5.1.0+) could allow bypass via crafted command strings.
-4. **Secret redaction**: Process helper redacts common secret patterns from logs. Not exhaustive — never log secrets intentionally.
-5. **Idempotency**: Event deduplication by eventId prevents duplicate task creation. Relies on host providing stable event IDs.
+1. **Host-dependent risks**: Each host (OpenCode, Claude Code, Codex, Antigravity) has its own threat model. Claude Code and OpenCode gates verify results. The Codex plugin enforces nothing. The Antigravity plugin ships a `Stop` hook that is not verified on a real host. No gate replaces OS-level sandboxing. The gates run your project's commands with your user's permissions (the Claude Code gate through a shell), so use them only in projects you trust.
+2. **Process execution**: the host adapters start CLIs with `shell:false`. They set no timeout and do not kill process trees. A compromised host binary can bypass AI-OFFICE controls.
+3. **Scope enforcement** (OpenCode only): the central sandbox (canonicalization, symlinks) blocks out-of-scope writes. Versions before 5.1.0 had a substring-matching bug that crafted command strings could bypass.
+4. **Secrets in output**: command output is **not redacted**. It is stored as is in `.oficina/` (`gates.md`, `gate.log`), so do not commit that folder or share it without checking it. The secret gate redacts only the values it finds itself, and its pattern matching is not exhaustive.
+5. **Idempotency**: the message bus deduplicates messages that carry the same optional `idempotencyKey`. There is no event-level deduplication.
 
 ## Controls Implemented
-- Central process helper: `shell:false`, configurable timeout, AbortSignal, process tree termination, real `timedOut`, exit code capture, secret redaction
+- OpenCode gate commands: 10-minute timeout, exit code captured, no shell except for package manager shims on Windows
+- Claude Code gate: 9-minute timeout, exit code captured, runs in a shell
 - Central scope sandbox: canonicalization, physical symlink resolution, fail-closed
-- Host adapter capabilities: declared per adapter, no phantom operations
-- Evidence-based gates: build, typecheck, test, lint, security grep, diff review — all must pass
-- No long-lived tokens in repo: OIDC trusted publishing only, NPM_TOKEN removed
+- Host adapter capabilities: declared by the OpenCode adapter, derived from implemented methods for the others
+- Evidence-based gates (OpenCode): build, typecheck, lint, test, secret scan, diff review
+- No tokens committed to the repo; a secret scan runs in CI
 
-## Overrides (package.json)
-| Override | Version | Justification | Removal Target |
-|----------|---------|---------------|----------------|
-| `effect` | ^4.1.0 | Verify if exists | TBD |
-| `toml` | ^5.0.1 | Verify if exists | TBD |
-| `glob` | 10 | Forced major | When compatible |
-| `rimraf` | 5 | Forced major | When compatible |
-| `cacache` | 18 | Forced major | When compatible |
-|-----------|------|--------------|-----------------|
+## Releases and provenance
 
-## Dependencias de desarrollo (riesgo residual conocido)
+The packages of version 5.3.0 were published manually from the maintainer's npm account. They carry **no npm provenance attestations**.
 
-Las siguientes vulnerabilidades en `devDependencies` son **riesgo residual conocido** y están documentadas aquí:
+`.github/workflows/publish.yml` publishes with `--provenance` over OIDC, but still passes an `NPM_TOKEN` secret as a fallback. Check a given version with `npm view <package>@<version> dist.attestations`: no output means no provenance. SLSA 3 is not claimed.
 
-- **playwright**: Solo se ejecuta en CI para E2E tests. No se incluye en el bundle publicado.
-- **vitest**: Test runner solo para desarrollo.
-- **eslint**: Linting solo para desarrollo.
-- **knip**: Dead code detection solo para desarrollo.
-- **semgrep**: Security scanning solo para CI.
-- **typedoc**: Documentation generation solo para desarrollo.
+## Dependency overrides
 
-**Justificación**: Estas herramientas no se ejecutan en producción y no afectan la superficie de ataque del paquete publicado.
+The root `package.json` pins these transitive dependencies through `overrides`: `zod`, `glob`, `minimatch`, `rimraf`, `cacache`, `make-fetch-happen`, `pacote`, `sigstore`, `tuf-js`, `effect`, `tar`, `toml`. They apply to this repository only, not to people who install the published packages.
 
-> **Note**: SLSA 3 not claimed. Using **npm provenance** (OIDC trusted publishing + attestations).
+## Development dependencies
+
+Vitest, ESLint, Knip and the other `devDependencies` are not part of the published packages. CI runs `npm audit --omit=dev`, so their advisories do not block a build.

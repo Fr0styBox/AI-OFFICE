@@ -33,7 +33,7 @@ const plugin: OpenCodePlugin = {
     adapter.setOfficeFactory(factory);
 
     const office = factory.getPrimary(cwd);
-    await office.init();
+    // No office.init() here: it would create .oficina/ in every directory opened.
 
     await adapter.registerTools(office);
     await adapter.registerScopeGuardHooks();
