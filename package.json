@@ -83,7 +83,7 @@
     "zod": "^4.6.7",
     "glob": "^10.0.0",
     "minimatch": "^9.0.0",
-    "rimraf": "^5.0.0",
+    "rimraf": "$rimraf",
     "cacache": "^18.0.0",
     "make-fetch-happen": "^11.0.0",
     "pacote": "^17.0.0",

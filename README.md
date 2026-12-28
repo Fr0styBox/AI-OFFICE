@@ -22,6 +22,8 @@ claude plugin install ai-office@ai-office
 
 Open a new session and type `/ai-office:run fix the failing test`.
 
+<p align="center"><img src="docs/assets/demo.gif" width="900" alt="A real session: the gate fails, Claude fixes the bug, the gate passes"><br><sub>A real Claude Code session, replayed and abridged.</sub></p>
+
 > **Status:** Claude Code is verified in a live session. OpenCode loads; a full run is not verified yet. Codex and Antigravity are beta. npm still serves `5.0.5`, so the `npx` installers deliver that version until `5.3.0` is published.
 
 <div align="center">

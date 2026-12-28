@@ -6,10 +6,9 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 2
     groups:
-      # TODO el bump de npm en un solo PR semanal; majors los revisa vos igual de uno
+      # one weekly PR for minor and patch; majors arrive one by one so a break is easy to find
       npm-all:
         update-types:
-          - "major"
           - "minor"
           - "patch"
   - package-ecosystem: "github-actions"

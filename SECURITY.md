@@ -7,7 +7,7 @@
 | < 5.0   | ❌ No     |
 
 ## Reporting a Vulnerability
-Do NOT post vulnerability details in a public issue. Open an issue titled "Security contact request" with no details, and the maintainer will arrange a private channel.
+Report privately at https://github.com/SOCRAMbt/AI-OFFICE/security/advisories/new. Do NOT open a public issue for a vulnerability.
 
 ## Scope
 AI-OFFICE is a multi-host agent orchestration framework. This policy covers:
