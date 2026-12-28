@@ -11,9 +11,22 @@
 
 **[Claude Code](#claude-code) · [OpenCode](#opencode) · [Codex](#codex) · [Antigravity](#antigravity)** · [Español](README.es.md)
 
-<img src="docs/assets/guarantees.svg" width="100%" alt="Test gate, agent limits, evidence">
+<img src="docs/assets/office.svg" width="100%" alt="Two agents work at two desks; a third is denied at the door until a desk is free">
+
+<br>
+
+<img src="docs/assets/receipt.svg" width="100%" alt="A receipt printing the gate result of a run">
 
 </div>
+
+## Asking is not enforcing
+
+| | A rule in your prompt | AI-OFFICE in Claude Code |
+|:---|:---|:---|
+| "Don't finish with failing tests" | The model can forget it | A hook runs the test and blocks the finish |
+| "Use at most 2 agents" | A suggestion | The third one is denied |
+| "Show me it works" | A paragraph saying it does | `gate.log` with the exit code |
+| When it cannot be done | It may still say "done" | The run says **NOT VERIFIED** |
 
 ## Pick your host
 

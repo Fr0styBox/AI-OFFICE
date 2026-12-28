@@ -1,35 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" role="img" aria-label="AI-OFFICE: terminado significa que los tests pasan">
 <style>
-.l{opacity:0;animation:show 12s infinite}
-@keyframes show{0%{opacity:0;transform:translateY(6px)}3%,92%{opacity:1;transform:none}97%,100%{opacity:0}}
-.stamp{opacity:0;transform-origin:800px 430px;animation:slam 12s infinite;animation-delay:7s}
-@keyframes slam{0%{opacity:0;transform:scale(2.6) rotate(-24deg)}4%{opacity:1;transform:scale(.94) rotate(-10deg)}6%,38%{opacity:1;transform:scale(1) rotate(-10deg)}42%,100%{opacity:0;transform:scale(1) rotate(-10deg)}}
-.c{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
-@media (prefers-reduced-motion:reduce){.l,.stamp{animation:none;opacity:1}.stamp{transform:rotate(-10deg)}}
+@keyframes l0{0%{opacity:0}2.86%{opacity:0}4.64%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l0{animation:l0 14s linear infinite}
+@keyframes l1{0%{opacity:0}11.43%{opacity:0}13.21%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l1{animation:l1 14s linear infinite}
+@keyframes l2{0%{opacity:0}20%{opacity:0}21.79%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l2{animation:l2 14s linear infinite}
+@keyframes l3{0%{opacity:0}30%{opacity:0}31.79%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l3{animation:l3 14s linear infinite}
+@keyframes l4{0%{opacity:0}38.57%{opacity:0}40.36%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l4{animation:l4 14s linear infinite}
+@keyframes l5{0%{opacity:0}48.57%{opacity:0}50.36%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l5{animation:l5 14s linear infinite}
+@keyframes l6{0%{opacity:0}60%{opacity:0}61.79%{opacity:1}92.86%{opacity:1}95.71%{opacity:0}100%{opacity:0}}.l6{animation:l6 14s linear infinite}
+@keyframes stamp{0%{opacity:0;transform:scale(2.6) rotate(-24deg)}64.29%{opacity:0;transform:scale(2.6) rotate(-24deg)}66.43%{opacity:1;transform:scale(.92) rotate(-10deg)}68.21%{opacity:1;transform:scale(1) rotate(-10deg)}92.86%{opacity:1;transform:scale(1) rotate(-10deg)}95.71%{opacity:0;transform:scale(1) rotate(-10deg)}100%{opacity:0;transform:scale(1) rotate(-10deg)}}.stamp{animation:stamp 14s linear infinite}
+.stamp{transform-origin:810px 428px}.cur{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.stamp{transform:rotate(-10deg)}}
 </style>
-<defs>
-<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b0f17"/><stop offset="1" stop-color="#111827"/></linearGradient>
-<linearGradient id="title" x1="0" x2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#7ee787"/></linearGradient>
-<radialGradient id="glow"><stop offset="0" stop-color="#3fb950" stop-opacity=".28"/><stop offset="1" stop-color="#3fb950" stop-opacity="0"/></radialGradient>
-<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-opacity=".04"/></pattern>
-</defs>
-<rect width="1000" height="560" rx="20" fill="url(#bg)"/><rect width="1000" height="560" rx="20" fill="url(#grid)"/>
-<ellipse cx="820" cy="80" rx="360" ry="240" fill="url(#glow)"/>
-<text x="500" y="100" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="76" font-weight="800" letter-spacing="-2" fill="url(#title)">AI-OFFICE</text>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b0f17"/><stop offset="1" stop-color="#111827"/></linearGradient>
+<linearGradient id="ti" x1="0" x2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#7ee787"/></linearGradient>
+<radialGradient id="gl"><stop offset="0" stop-color="#3fb950" stop-opacity=".28"/><stop offset="1" stop-color="#3fb950" stop-opacity="0"/></radialGradient>
+<pattern id="gr" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#fff" stroke-opacity=".04"/></pattern></defs>
+<rect width="1000" height="560" rx="20" fill="url(#bg)"/><rect width="1000" height="560" rx="20" fill="url(#gr)"/><ellipse cx="820" cy="80" rx="360" ry="240" fill="url(#gl)"/>
+<text x="500" y="100" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="76" font-weight="800" letter-spacing="-2" fill="url(#ti)">AI-OFFICE</text>
 <text x="500" y="142" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="22" fill="#9da7b3">Tu agente dice “terminé”. Que lo demuestre.</text>
-<g><rect x="50" y="180" width="900" height="340" rx="14" fill="#010409" stroke="#30363d"/>
-<path d="M50 222H950" stroke="#21262d"/><circle cx="76" cy="201" r="6" fill="#ff5f57"/><circle cx="96" cy="201" r="6" fill="#febc2e"/><circle cx="116" cy="201" r="6" fill="#28c840"/>
-<text x="500" y="206" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#6e7681">claude — ~/your-project</text></g>
-<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="17">
-<text class="l" style="animation-delay:0.2s" x="80" y="262" fill="#e6edf3">&#8250; /ai-office:run --maxagents 2 arregla el pago</text>
-<text class="l" style="animation-delay:1.4s" x="80" y="300" fill="#8b949e">&#9679; creando 3 agentes…</text>
-<text class="l" style="animation-delay:2.4s" x="80" y="332" fill="#d29922">&#10007; agente 3/2 denegado: límite estricto</text>
-<text class="l" style="animation-delay:3.6s" x="80" y="370" fill="#8b949e">&#9679; "¡Listo!"</text>
-<text class="l" style="animation-delay:4.6s" x="80" y="402" fill="#f85149">&#10007; gate  npm test — 1 falla. No terminaste.</text>
-<text class="l" style="animation-delay:5.6s" x="80" y="440" fill="#8b949e">&#9679; arreglando la causa real…</text>
-<text class="l" style="animation-delay:6.6s" x="80" y="472" fill="#3fb950">&#10003; gate  npm test — PASS · gate.log</text>
-<rect class="c" x="80" y="488" width="10" height="18" fill="#7ee787"/>
-</g>
-<g class="stamp"><rect x="710" y="392" width="200" height="72" rx="10" fill="#010409" fill-opacity=".85" stroke="#3fb950" stroke-width="4"/>
-<text x="810" y="439" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="30" font-weight="800" letter-spacing="3" fill="#3fb950">VERIFIED</text></g>
+<rect x="50" y="180" width="900" height="340" rx="14" fill="#010409" stroke="#30363d"/><path d="M50 222H950" stroke="#21262d"/><circle cx="76" cy="201" r="6" fill="#ff5f57"/><circle cx="96" cy="201" r="6" fill="#febc2e"/><circle cx="116" cy="201" r="6" fill="#28c840"/>
+<text x="500" y="206" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#6e7681">claude — ~/your-project</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="17"><text class="l0" x="80" y="262" fill="#e6edf3">› /ai-office:run --maxagents 2 arregla el pago</text>
+<text class="l1" x="80" y="300" fill="#8b949e">● creando 3 agentes…</text>
+<text class="l2" x="80" y="332" fill="#d29922">✗ agente 3/2 denegado: límite estricto</text>
+<text class="l3" x="80" y="370" fill="#8b949e">● "¡Listo!"</text>
+<text class="l4" x="80" y="402" fill="#f85149">✗ gate  npm test — 1 falla. No terminaste.</text>
+<text class="l5" x="80" y="440" fill="#8b949e">● arreglando la causa real…</text>
+<text class="l6" x="80" y="472" fill="#3fb950">✓ gate  npm test — PASS · gate.log</text><rect class="cur" x="80" y="488" width="10" height="18" fill="#7ee787"/></g>
+<g class="stamp"><rect x="710" y="392" width="200" height="72" rx="10" fill="#010409" fill-opacity=".88" stroke="#3fb950" stroke-width="4"/><text x="810" y="439" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="30" font-weight="800" letter-spacing="3" fill="#3fb950">VERIFIED</text></g>
 </svg>

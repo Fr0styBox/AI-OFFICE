@@ -11,9 +11,22 @@
 
 **[Claude Code](#claude-code) · [OpenCode](#opencode) · [Codex](#codex) · [Antigravity](#antigravity)** · [English](README.md)
 
-<img src="docs/assets/guarantees.es.svg" width="100%" alt="Gate de tests, límites de agentes, evidencia">
+<img src="docs/assets/office.es.svg" width="100%" alt="Dos agentes trabajan en dos escritorios; el tercero no pasa hasta que se libera uno">
+
+<br>
+
+<img src="docs/assets/receipt.es.svg" width="100%" alt="Un recibo que imprime el resultado del gate">
 
 </div>
+
+## Pedirlo no es imponerlo
+
+| | Una regla en el prompt | AI-OFFICE en Claude Code |
+|:---|:---|:---|
+| "No termines con tests rotos" | El modelo puede olvidarla | Un hook ejecuta el test y bloquea el cierre |
+| "Usa máximo 2 agentes" | Es una sugerencia | El tercero se deniega |
+| "Muéstrame que funciona" | Un párrafo que dice que sí | `gate.log` con código de salida |
+| Cuando no se logra | Puede decir "listo" igual | La corrida dice **NOT VERIFIED** |
 
 ## Elige tu host
 
