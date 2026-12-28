@@ -10,5 +10,5 @@ contact_links:
     url: https://www.npmjs.com/package/ai-office-cli
     about: ai-office-cli en npm — versión, provenance, historial de releases.
   - name: Documentación
-    url: https://github.com/SOCRAMbt/AI-OFFICE/blob/main/docs/QUE-ES.md
+    url: https://github.com/SOCRAMbt/AI-OFFICE/blob/main/README.md
     about: Qué es AI-OFFICE, arquitectura, garantías e invariantes.

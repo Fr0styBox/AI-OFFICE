@@ -75,9 +75,9 @@ AI-OFFICE does not operate its own backend nor send your code to an AI-OFFICE se
 ## Links
 
 - [CHANGELOG](CHANGELOG.md)
-- [Documentation](https://github.com/marcos2710/AI-OFFICE-audit/tree/main/docs)
-- [Security Policy](https://github.com/marcos2710/AI-OFFICE-audit/blob/main/SECURITY.md)
-- [Contributing](https://github.com/marcos2710/AI-OFFICE-audit/blob/main/CONTRIBUTING.md)
+- [Documentation](https://github.com/SOCRAMbt/AI-OFFICE/tree/main/docs)
+- [Security Policy](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/SECURITY.md)
+- [Contributing](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTING.md)
 
 ## Keywords
 

@@ -103,8 +103,8 @@ describe("Snapshot del catalogo", () => {
 })
 
 describe("Los documentos del repo estan al dia", () => {
-  it("README.md y docs/QUE-ES.md tienen el bloque generado", async () => {
-    for (const relative of ["README.md", "docs/QUE-ES.md"]) {
+  it("README.md y README.es.md tienen el bloque generado", async () => {
+    for (const relative of ["README.md", "README.es.md"]) {
       const contenido = await fs.readFile(path.join(projectRoot, relative), "utf8")
       expect(findFactsBlock(contenido), `${relative} no tiene el bloque generado`).not.toBeNull()
     }

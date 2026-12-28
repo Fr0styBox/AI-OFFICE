@@ -1,15 +1,15 @@
 # Support
 
 ## Getting Help
-- **GitHub Issues**: [Report bugs or request features](https://github.com/marcos2710/AI-OFFICE-audit/issues/new/choose)
-- **GitHub Discussions**: [Ask questions, share ideas](https://github.com/marcos2710/AI-OFFICE-audit/discussions)
+- **GitHub Issues**: [Report bugs or request features](https://github.com/SOCRAMbt/AI-OFFICE/issues/new/choose)
+- **GitHub Discussions**: [Ask questions, share ideas](https://github.com/SOCRAMbt/AI-OFFICE/discussions)
 - **Email**: support@ai-office.dev (for security issues, see SECURITY.md)
 
 ## Resources
-- **Documentation**: [docs/](https://github.com/marcos2710/AI-OFFICE-audit/tree/main/docs)
-- **README**: [Quick start & overview](https://github.com/marcos2710/AI-OFFICE-audit#readme)
-- **Compatibility**: [Host compatibility matrix](https://github.com/marcos2710/AI-OFFICE-audit/blob/main/docs/COMPATIBILITY.md)
-- **Developing**: [Contributing guide](https://github.com/marcos2710/AI-OFFICE-audit/blob/main/DEVELOPING.md)
+- **Documentation**: [docs/](https://github.com/SOCRAMbt/AI-OFFICE/tree/main/docs)
+- **README**: [Quick start & overview](https://github.com/SOCRAMbt/AI-OFFICE#readme)
+- **Compatibility**: [Host compatibility matrix](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/docs/COMPATIBILITY.md)
+- **Developing**: [Contributing guide](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/DEVELOPING.md)
 
 ## Commercial Support
 For enterprise support, SLAs, or custom integrations, contact: enterprise@ai-office.dev

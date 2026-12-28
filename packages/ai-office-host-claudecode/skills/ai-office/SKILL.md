@@ -1,29 +1,20 @@
 ---
 name: ai-office
 description: >-
-  Run an AI-OFFICE work card end to end inside Claude Code. Use when the user
-  asks to work a card, run the office loop, or drive a task through gates and
-  evidence. Orchestrates the host (Claude Code sessions, tools, subagents) and
-  never calls a model API directly.
+  Explains AI-OFFICE in Claude Code. Use when the user asks how to limit
+  subagents, require passing tests before finishing, or work an AI-OFFICE card.
 ---
 
 # AI-OFFICE
 
-AI-OFFICE orchestrates work through the host. The model and authentication are
-chosen by Claude Code, not by this skill.
+The user starts an enforced run with:
 
-## Steps
+`/ai-office:run [--maxagents N] [--maxtotal N] [--gate "cmd"] <task>`
 
-1. Read the card under `.oficina/artifacts/<card-id>/card.md`.
-2. Plan the work as an ordered checklist of verifiable slices.
-3. Execute each slice with the native Claude Code tools (Read, Write, Edit,
-   Bash, Glob, Grep).
-4. For independent slices, delegate to a subagent via the `reviewer` agent.
-5. Record real command output as evidence; never claim success without it.
-6. Stop at the gate: do not self-approve a card.
+- `--maxagents` (default 2): subagents running at the same time.
+- `--maxtotal`: subagents for the whole run.
+- `--gate`: command that must exit 0 (default: `npm test`).
 
-## Rules
+Hooks enforce these. Only the user can start a run; suggest the command, do not claim the limits are active without it.
 
-- Stay inside the card scope. Request help instead of editing out of scope.
-- No secrets, no network calls to model providers.
-- Evidence over assertions.
+If `.oficina/artifacts/<card-id>/card.md` exists and the user asks to work that card, read it, stay inside its scope, record real command output as evidence and do not self-approve.

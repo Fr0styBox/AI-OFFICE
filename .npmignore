@@ -43,7 +43,6 @@ skills/
 .oficina/
 .opencode/
 .oficina-demo/
-docs/archive/
 .agents/
 .hermes/
 
@@ -51,14 +50,12 @@ docs/archive/
 traits/
 
 # Benchmarks
-benchmarks/
 
 # Agents & commands (internal)
 agents/
 commands/
 
 # Design & misc docs
-DESIGN.md
 README.es.md
 
 # Packages directory (monorepo - only root package should be published)

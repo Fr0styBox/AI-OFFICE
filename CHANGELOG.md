@@ -1,4 +1,18 @@
 
+## [5.3.0] - 2026-12-28
+
+### Added
+- Claude Code: `/ai-office:run` with `--maxagents`, `--maxtotal` and `--gate`, enforced by hooks.
+- `claude plugin marketplace add SOCRAMbt/AI-OFFICE` install path.
+
+### Fixed
+- Claude Code plugin ran a hook relative to the user's folder, which failed in every project.
+- `install --platform claude-code` generated hooks calling `npx ai-office`, a package we do not own.
+
+### Removed
+- `ai-office hook` command and `/office` command of the Claude Code plugin.
+- Vendored third-party skills, one-off scripts and outdated documents.
+
 ## [5.0.5] - 2026-12-07
 
 ### Fixed

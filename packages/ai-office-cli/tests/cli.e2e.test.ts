@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import path from 'node:path'
+import os from 'node:os'
 import fs from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -125,16 +126,15 @@ describe('CLI E2E (smoke)', () => {
     }
   })
 
-  it('hook scope-check fails fast without OFICINA_FILE_PATH (exit 1, no office side effects)', async () => {
-    const { code, stderr } = await cli(['hook', 'scope-check'], { OFICINA_FILE_PATH: '' })
-    expect(code).toBe(1)
-    expect(stderr).toContain('OFICINA_FILE_PATH')
-  })
-
-  it('hook tripwire fails fast without OFICINA_FILE_PATH (exit 1, no office side effects)', async () => {
-    const { code, stderr } = await cli(['hook', 'tripwire'], { OFICINA_FILE_PATH: '' })
-    expect(code).toBe(1)
-    expect(stderr).toContain('OFICINA_FILE_PATH')
+  it('install claude-code copies a complete plugin and marketplace', async () => {
+    const target = await fs.mkdtemp(path.join(os.tmpdir(), 'aio-cc-'))
+    const { code, stderr } = await cli(['install', '--platform', 'claude-code', '--target', target, '--json'])
+    expect(code, stderr).toBe(0)
+    const root = path.join(target, '.claude', 'plugins', 'ai-office-marketplace')
+    for (const file of ['.claude-plugin/marketplace.json', 'ai-office/.claude-plugin/plugin.json', 'ai-office/hooks/office.mjs', 'ai-office/commands/run.md']) {
+      await expect(fs.access(path.join(root, file))).resolves.toBeUndefined()
+    }
+    await fs.rm(target, { recursive: true, force: true })
   })
 
   it('install --platform gemini is retired with a clear error', async () => {

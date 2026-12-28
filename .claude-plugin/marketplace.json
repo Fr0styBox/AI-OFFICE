@@ -1,0 +1,12 @@
+{
+  "name": "ai-office",
+  "description": "AI-OFFICE plugins",
+  "owner": { "name": "SOCRAMbt" },
+  "plugins": [
+    {
+      "name": "ai-office",
+      "source": "./packages/ai-office-host-claudecode",
+      "description": "Strict subagent limits and a test gate: Claude cannot finish until your tests pass."
+    }
+  ]
+}

@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+// AI-OFFICE hooks for Claude Code: strict subagent limits and a test gate.
+// Dependency-free. Active only after the user runs /ai-office:run.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const RUN_COMMAND = /^\s*\/(ai-office:)?run(\s|$)/;
+const SPAWN_TOOLS = new Set(['Agent', 'Task']);
+const PENDING_TTL_MS = 60_000;
+const MAX_GATE_FAILURES = 3;
+
+/** Flags are read only before the task text, so the task may mention them freely. */
+export function parseFlags(prompt) {
+  let rest = prompt.replace(RUN_COMMAND, '').trim();
+  const flags = { maxAgents: 2, maxTotal: null, gate: null };
+  const patterns = [
+    ['maxAgents', /^--max-?agents(?:\s*=\s*|\s*)(\d+)(?=\s|$)/i],
+    ['maxTotal', /^--max-?total(?:\s*=\s*|\s*)(\d+)(?=\s|$)/i],
+    ['gate', /^--gate(?:\s*=\s*|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/i],
+  ];
+  for (let matched = true; matched; ) {
+    matched = false;
+    for (const [name, pattern] of patterns) {
+      const m = pattern.exec(rest);
+      if (!m) continue;
+      const value = m[1] ?? m[2] ?? m[3];
+      flags[name] = name === 'gate' ? value : Number(value);
+      rest = rest.slice(m[0].length).trim();
+      matched = true;
+    }
+  }
+  if (rest.startsWith('--')) flags.error = `Unknown or incomplete flag: ${rest.split(/\s+/)[0]}`;
+  return flags;
+}
+
+const stateDir = () => process.env.CLAUDE_PLUGIN_DATA || path.join(tmpdir(), 'ai-office-cc');
+const stateFile = (id) => path.join(stateDir(), `${String(id).replace(/[^\w-]/g, '_')}.json`);
+const load = (id) => {
+  try {
+    return JSON.parse(readFileSync(stateFile(id), 'utf8'));
+  } catch {
+    return null;
+  }
+};
+const save = (id, state) => writeFileSync(stateFile(id), JSON.stringify(state));
+
+/** Parallel tool calls run hooks concurrently, so state changes need a lock. */
+function withLock(id, fn) {
+  mkdirSync(stateDir(), { recursive: true });
+  const lock = `${stateFile(id)}.lock`;
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmdirSync(lock);
+      } catch {
+        /* released by another hook */
+      }
+      if (Date.now() > deadline) throw new Error('AI-OFFICE: state lock timeout');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+const deny = (reason) => ({
+  stdout: JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+  }),
+});
+
+function testCommand(cwd) {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, 'package.json'), 'utf8'));
+    const test = pkg.scripts?.test;
+    return test && !/no test specified/.test(test) ? 'npm test' : null;
+  } catch {
+    return null;
+  }
+}
+
+function runGate(state) {
+  const command = state.gate || testCommand(state.cwd);
+  if (!command) return { passed: false, command: null, output: 'No test command found. Add an npm "test" script or use --gate "<cmd>".' };
+  const res = spawnSync(command, { cwd: state.cwd, shell: true, encoding: 'utf8', timeout: 540_000, maxBuffer: 32 * 1024 * 1024 });
+  const output = `${res.stdout ?? ''}${res.stderr ?? ''}${res.error ? `\n${res.error.message}` : ''}`;
+  return { passed: res.status === 0, command, output, status: res.status };
+}
+
+function writeEvidence(id, state, gate) {
+  const dir = path.join(state.cwd, '.oficina', 'artifacts', `cc-${String(id).replace(/[^\w-]/g, '_')}`);
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'gate.log');
+  writeFileSync(
+    file,
+    `${gate.passed ? 'PASS' : 'FAIL'}\ncommand: ${gate.command ?? '(none)'}\nexit: ${gate.status ?? 'n/a'}\ndate: ${new Date().toISOString()}\n\n${gate.output}`,
+  );
+  return file;
+}
+
+export function handle(input) {
+  const { hook_event_name: event, session_id: id } = input;
+
+  if (event === 'UserPromptSubmit') {
+    if (!RUN_COMMAND.test(input.prompt ?? '')) return {};
+    const flags = parseFlags(input.prompt);
+    if (flags.error) return { exitCode: 2, stderr: `AI-OFFICE: ${flags.error}` };
+    const cwd = input.cwd ?? process.cwd();
+    withLock(id, () => save(id, { ...flags, cwd, active: true, running: [], pending: [], total: 0, failures: 0 }));
+    const limits = `max ${flags.maxAgents} parallel subagents${flags.maxTotal === null ? '' : `, ${flags.maxTotal} in total`}`;
+    return { stdout: `AI-OFFICE run active: ${limits}. Gate: ${flags.gate || testCommand(cwd) || 'none found'}. These limits are enforced by hooks.` };
+  }
+
+  if (!load(id)?.active) return {};
+
+  if (event === 'Stop') {
+    const state = load(id);
+    const gate = runGate(state);
+    const file = writeEvidence(id, state, gate);
+    if (gate.passed) {
+      withLock(id, () => save(id, { ...state, active: false }));
+      return { stdout: JSON.stringify({ systemMessage: `AI-OFFICE gate PASS (${gate.command}). Evidence: ${file}` }) };
+    }
+    const failures = state.failures + 1;
+    const giveUp = failures >= MAX_GATE_FAILURES;
+    withLock(id, () => save(id, { ...load(id), failures, active: !giveUp }));
+    if (giveUp) {
+      return { stdout: JSON.stringify({ systemMessage: `AI-OFFICE: NOT VERIFIED. Gate failed ${failures} times. Evidence: ${file}` }) };
+    }
+    return {
+      exitCode: 2,
+      stderr: `AI-OFFICE gate FAIL (${failures}/${MAX_GATE_FAILURES}) command: ${gate.command ?? '(none)'}\n${gate.output.slice(-4000)}\nFix the cause and finish again. Do not weaken or delete tests.`,
+    };
+  }
+
+  return withLock(id, () => {
+    const state = load(id);
+    state.pending = state.pending.filter((t) => Date.now() - t < PENDING_TTL_MS);
+    let result = {};
+    if (event === 'PreToolUse' && SPAWN_TOOLS.has(input.tool_name)) {
+      const busy = state.running.length + state.pending.length;
+      if (busy >= state.maxAgents) {
+        result = deny(`AI-OFFICE strict limit: ${busy}/${state.maxAgents} subagents running. Wait for one to finish or do the work yourself.`);
+      } else if (state.maxTotal !== null && state.total >= state.maxTotal) {
+        result = deny(`AI-OFFICE strict limit: ${state.total}/${state.maxTotal} subagents used in this run. Do the work yourself.`);
+      } else {
+        state.pending.push(Date.now());
+        state.total += 1;
+      }
+    } else if (event === 'SubagentStart' && state.pending.length) {
+      state.pending.shift();
+      state.running.push(input.agent_id);
+    } else if (event === 'SubagentStop') {
+      state.running = state.running.filter((a) => a !== input.agent_id);
+    } else if (event === 'PostToolUseFailure' && SPAWN_TOOLS.has(input.tool_name)) {
+      state.pending.shift();
+    }
+    save(id, state);
+    return result;
+  });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+  let raw = '';
+  process.stdin.on('data', (c) => (raw += c));
+  process.stdin.on('end', () => {
+    try {
+      const { stdout, stderr, exitCode = 0 } = handle(JSON.parse(raw));
+      if (stdout) process.stdout.write(stdout);
+      if (stderr) process.stderr.write(stderr);
+      process.exitCode = exitCode;
+    } catch (error) {
+      // Fail closed: an unreadable state must not silently lift a limit.
+      process.stderr.write(`AI-OFFICE hook error: ${error.message}`);
+      process.exitCode = 2;
+    }
+  });
+}

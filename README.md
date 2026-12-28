@@ -1,28 +1,120 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner.svg">
-  <img src="docs/assets/banner.svg" width="880" alt="AI-OFFICE — a team of AI agents that can't say 'done' until the tests pass" />
-</picture>
+<img src="docs/assets/banner.svg" width="100%" alt="AI-OFFICE: done means the tests pass">
+
+
+A test gate and strict subagent limits for AI coding agents. Enforced by code, not by asking nicely.
+
+[![CI](https://img.shields.io/github/actions/workflow/status/SOCRAMbt/AI-OFFICE/ci.yml?style=for-the-badge&label=CI)](https://github.com/SOCRAMbt/AI-OFFICE/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/ai-office-cli?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/ai-office-cli)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D22-339933?style=for-the-badge)](https://nodejs.org)
+
+[Install](#install) · [Flags](#flags) · [How it works](#how-it-works) · [Hosts](#hosts) · [Español](README.es.md)
+
+<br><br>
+
+<img src="docs/assets/guarantees.svg" width="100%" alt="">
+
+</div>
 
 <br>
 
-# AI-OFFICE
+## Install
 
-### Your AI agent says "done". AI-OFFICE makes it prove it.
+```bash
+claude plugin marketplace add SOCRAMbt/AI-OFFICE
+claude plugin install ai-office@ai-office
+```
 
-> A multi-agent orchestrator where **no task closes until build, tests and security gates actually pass** — with evidence saved on disk.
+Open a new session in your project and run:
 
-[![npm](https://img.shields.io/npm/v/ai-office-cli?color=cb3837&label=npm&style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/ai-office-cli)
-[![CI](https://img.shields.io/github/actions/workflow/status/marcos2710/AI-OFFICE-audit/ci.yml?style=for-the-badge&logo=github&label=CI)](https://github.com/marcos2710/AI-OFFICE-audit/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D22-339933?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org)
+```text
+/ai-office:run --maxagents 2 fix the failing checkout test
+```
+
+## Flags
+
+| Flag | Default | Effect |
+|:---|:---:|:---|
+| `--maxagents N` | `2` | Subagents running at once. The next one is **denied**. `0` disables them. |
+| `--maxtotal N` | — | Subagents for the whole run. |
+| `--gate "cmd"` | `npm test` | Command that must exit 0 before Claude can finish. |
+
+Flags go **before** the task. `--maxagents2` and `--maxagents=2` also work.
+
+```text
+/ai-office:run --maxagents 1 --maxtotal 3 --gate "pytest -q" fix the failing checkout test
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["/ai-office:run"] --> B["Claude works"]
+    B --> C{"Spawn an agent?"}
+    C -- "over limit" --> D["Denied"]
+    D --> B
+    B --> E{"Gate"}
+    E -- "FAIL" --> B
+    E -- "PASS" --> F["Done + gate.log"]
+```
+
+## What it guarantees, and what it does not
+
+- Nothing runs until you type `/ai-office:run`. Other sessions are untouched.
+- After **3 failed gates** Claude is released and the run is reported as **NOT VERIFIED**.
+- Evidence: `.oficina/artifacts/cc-<session>/gate.log`.
+- The gate runs your command in your shell. Use it only in projects you trust.
+- A passing gate proves your tests pass. It does not prove your tests are good, or that nobody edited them. Review the diff.
+
+## Hosts
+
+| Host | Status | Install |
+|:---|:---|:---|
+| **Claude Code** | Gate and limits verified live | [Above](#install) |
+| **OpenCode** | Plugin and tools load; full gated run not yet verified | [Guide](#opencode) |
+| **Codex** | Beta, not verified live | `npx ai-office-cli install --platform codex` |
+| **Antigravity** | Beta, not verified live | `npx ai-office-cli install --platform antigravity` |
+
+### OpenCode
+
+```bash
+npx ai-office-cli install --platform opencode
+cd ~/.config/opencode
+npm install ai-office-core ai-office-host-opencode @opencode/plugin
+```
+
+Restart OpenCode and ask: *"Use the oficina tools to plan and run: add input validation"*.
+
+### Any other agent (instructions only, nothing enforced)
+
+```bash
+npx skills add SOCRAMbt/AI-OFFICE --skill proof-of-done
+```
+
+## Troubleshooting
+
+- **`/ai-office:run` not found:** run `claude plugin list`, then start a new session.
+- **"No test command found":** add an npm `test` script or pass `--gate`.
+- **Uninstall:** `claude plugin uninstall ai-office@ai-office`
+
+## Development
+
+```bash
+git clone https://github.com/SOCRAMbt/AI-OFFICE && cd AI-OFFICE
+npm ci && npm run build && npm test
+```
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · MIT
+
+<details>
+<summary>Project facts</summary>
 
 <!-- BEGIN GENERATED: facts -->
 | | |
 |---|---|
-| **Paquete** | `ai-office` v5.0.5 |
+| **Paquete** | `ai-office` v5.3.0 |
 | **Tools** | 18 |
 | **Hooks** | 7 |
 | **API de plugin** | `@opencode/plugin@2.3.2` |
@@ -32,165 +124,4 @@
 <!-- Catalog source: agency-agents @ 4e3ac3c -->
 <!-- END GENERATED: facts -->
 
-<br>
-
-[Quick Start](#quickstart) · [How it works](#how-it-works) · [Compatibility](#supported-agents) · [Why AI-OFFICE?](#why-not-just-one-agent) · [Roadmap](#roadmap)
-
-<br>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo.gif">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/demo.gif">
-  <img src="docs/assets/demo.gif" width="880" alt="Agent claims done → test gate fails → team fixes it → gate passes" />
-</picture>
-
-<sub>↑ Agent claims "done" → test gate fails → team fixes it → gate passes → evidence saved</sub>
-
-</div>
-
-<br>
-
----
-
-<br>
-
-## Quickstart
-
-```bash
-npx ai-office-cli install        # detects your agent and installs AI-OFFICE
-```
-
-Or install it globally and run the `ai-office` binary directly:
-
-```bash
-npm install -g ai-office-cli
-ai-office install
-```
-
-Then, inside your agent:
-
-```
-ai-office run "add input validation to the signup form"
-```
-
-**No task turns green until its gates pass**, and every acceptance criterion leaves evidence under `.oficina/artifacts/`.
-
----
-
-## Supported agents
-
-Native hosts orchestrate the host's own CLI/plugin — AI-OFFICE never calls a model API itself.
-
-| Agent | Status | How it plugs in |
-|:---|:---:|:---|
-| **OpenCode** | ✅ **Stable** | Native plugin |
-| **Claude Code** | 🟡 **Beta** | `.claude-plugin/plugin.json` + skills, agents, commands, hooks (CLI `claude`) |
-| **Codex** | 🟡 **Beta** | `.codex-plugin/plugin.json` + skills, hooks (CLI `codex`) |
-| **Antigravity** | 🟡 **Beta** | `plugin.json` + skills, rules, agents, hooks (CLI `agy`) |
-| **Any agent** | ✅ | `proof-of-done` skill (instructions only) |
-
-> **Retired:** Cursor, Grok (xAI) and Gemini CLI are no longer listed as supported. They have no real headless native surface (Cursor is config-only; Grok and Gemini expose only a model API, which AI-OFFICE deliberately does not call). Use the `proof-of-done` skill with them instead.
-
-<details>
-<summary><b>OpenCode</b> — native plugin, zero config</summary>
-
-```bash
-npx ai-office-cli install --platform opencode
-```
-
-Restart OpenCode and run `/office <task>`.
 </details>
-
-<details>
-<summary><b>Claude Code</b> — native plugin</summary>
-
-```bash
-npx ai-office-cli install --platform claude-code
-```
-
-Run `ai-office run "<task>"` in any session.
-</details>
-
-<details>
-<summary><b>Codex</b> — native plugin and CLI runner</summary>
-
-```bash
-npx ai-office-cli install --platform codex
-```
-
-Then ask Codex to use the `ai-office` skill, or run `ai-office run "add input validation"`.
-</details>
-
-<details>
-<summary><b>Antigravity</b> — native plugin (new)</summary>
-
-```bash
-npx ai-office-cli install --platform antigravity
-```
-
-</details>
-
-<details>
-<summary><b>Just the skill</b> — any agent, no gates engine</summary>
-
-```bash
-npx skills add SOCRAMbt/ai-office --skill proof-of-done
-```
-
-Lightweight: rules only, no gates engine.
-</details>
-
----
-
-## How it works
-
-```mermaid
-flowchart LR
-    A["/office <task>"] --> B["Commander plans cards"]
-    B --> C["Specialists implement"]
-    C --> D["Reviewer checks criteria"]
-    D --> E{"Gates: build · tests · secrets"}
-    E -- "fail" --> C
-    E -- "pass" --> F["Done + evidence in .oficina/"]
-```
-
-## Why AI-OFFICE?
-
-| Problem | AI-OFFICE Solution |
-|---------|-------------------|
-| Agents say "done" but tests fail | Gates: build, typecheck, lint, test, security, diff — **all must pass** |
-| No evidence of what was done | Every card saves artifacts: `handoff.md`, `evidence.md`, `review.md`, `gates.md` |
-| Agents step on each other | Leases + tripwire: exclusive locks + post-command detection |
-| No shared memory | Bus + state + cards + roster persist in `.oficina/` |
-| Hallucinated "done" | `evidence-required-before-done` invariant: fail-closed |
-
-## Roadmap
-
-- [ ] Real-host verification for Claude Code, Codex, Antigravity
-- [ ] HostAdapter contract auto-documentation
-- [ ] More built-in specialist roles
-
----
-
-## What this is NOT
-
-- ❌ Not an LLM framework — doesn't call model APIs
-- ❌ Not a prompt library — it's an orchestration engine
-- ❌ Not a chat interface — works inside your host (OpenCode, Claude Code, etc.)
-
-## Privacy
-
-AI-OFFICE does not operate its own backend nor send your code to an AI-OFFICE service. Your host agent may send prompts, code, and context to its model provider, depending on the host and provider.
-
-## Links
-
-- [CHANGELOG](CHANGELOG.md)
-- [Documentation](docs/)
-- [Security Policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md)
-
----
-
-<div align="center">
-<sub>AI-OFFICE — Universal multi-agent orchestration for OpenCode, Claude Code, Codex and Google Antigravity.</sub>
-</div>

@@ -168,9 +168,7 @@ const CURRENT_STATE_DOCS: string[] = [
   "README.md",
   "README.es.md",
   "AGENTS.md",
-  "docs/QUE-ES.md",
   "docs/index.html",
-  "docs/GOOD-FIRST-ISSUES.md",
   ...pkgReadmes,
 ];
 const currentStateSet = new Set(CURRENT_STATE_DOCS);

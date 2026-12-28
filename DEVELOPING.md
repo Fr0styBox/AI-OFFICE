@@ -7,8 +7,8 @@
 
 ## Quick Start
 ```bash
-git clone https://github.com/marcos2710/AI-OFFICE-audit
-cd AI-OFFICE-audit
+git clone https://github.com/SOCRAMbt/AI-OFFICE
+cd AI-OFFICE
 npm ci
 npm run build
 npm run test
@@ -26,7 +26,6 @@ ai-office-audit/
 │   └── ai-office-host-antigravity  # Antigravity adapter (Preview)
 ├── .github/workflows/              # CI/CD
 ├── docs/                           # Documentation
-└── .agents/skills/                 # Vendorized skills (excluded from npm)
 ```
 
 ## Commands
@@ -45,17 +44,17 @@ ai-office-audit/
 ## Running a Single Host
 ```bash
 # OpenCode (native plugin)
-npx ai-office install --platform opencode
-# Then in OpenCode: /office "your task"
+npx ai-office-cli install --platform opencode
+# Then in OpenCode: ask for the oficina tools
 
 # Claude Code (copies plugin files)
-npx ai-office install --platform claude-code
+npx ai-office-cli install --platform claude-code
 
 # Codex (copies plugin + marketplace.json)
-npx ai-office install --platform codex
+npx ai-office-cli install --platform codex
 
 # Antigravity (copies plugin)
-npx ai-office install --platform antigravity
+npx ai-office-cli install --platform antigravity
 ```
 
 ## Testing
@@ -71,7 +70,7 @@ npx ai-office install --platform antigravity
 5. Verify provenance on npm
 
 ## Debugging
-- Logs: `DEBUG=oficina:* npx ai-office ...`
+- Logs: `DEBUG=oficina:* npx ai-office-cli ...`
 - State: `.oficina/state.json`
 - Artifacts: `.oficina/artifacts/<card-id>/`
 

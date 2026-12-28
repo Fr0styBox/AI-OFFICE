@@ -1,9 +1,9 @@
 {
   "name": "ai-office",
-  "version": "5.0.5",
-  "description": "AI-OFFICE orchestration for Claude Code: cards, gates, bus and subagents as native skills, agents, commands and hooks.",
+  "version": "5.3.0",
+  "description": "Strict subagent limits and a test gate: Claude cannot finish until your tests pass.",
   "author": {
-    "name": "AI-OFFICE"
+    "name": "SOCRAMbt"
   },
   "license": "MIT",
   "keywords": [
@@ -12,5 +12,6 @@
     "agents",
     "cards",
     "gates"
-  ]
+  ],
+  "repository": "https://github.com/SOCRAMbt/AI-OFFICE"
 }

@@ -86,6 +86,11 @@ program
         if (result.installedTo) {
           console.log(chalk.dim(`  -> ${result.installedTo}`));
         }
+        if (targetPlatform === 'claude-code' && result.installedTo) {
+          console.log('Finish inside your terminal:');
+          console.log(`  claude plugin marketplace add "${result.installedTo}"`);
+          console.log('  claude plugin install ai-office@ai-office');
+        }
       }
     } catch (error) {
       if (json) {
@@ -172,26 +177,10 @@ program
       console.log('Configurations:');
       console.log('  opencode: ~/.config/opencode/plugins/oficina.js');
       console.log('  codex: ~/.codex/plugins/ai-office/ + ~/.agents/plugins/marketplace.json');
-      console.log('  claude-code: ~/.claude/plugins/ai-office/.claude-plugin/plugin.json');
+      console.log('  claude-code: ~/.claude/plugins/ai-office-marketplace/');
       console.log('  antigravity: <workspace>/.agents/plugins/ai-office/ (or ~/.gemini/config/plugins/)');
       console.log('');
       console.log(chalk.dim('Retired (use the proof-of-done skill): cursor, grok, gemini'));
-    }
-  });
-
-// hook command (for Claude Code native plugin)
-program
-  .command('hook')
-  .description('Hook handlers for Claude Code native plugin')
-  .argument('<type>', 'Hook type (scope-check|tripwire|next)')
-  .option('--agent <id>', 'Agent ID for next hook')
-  .option('--reason <text>', 'Reason for blocking (next hook)')
-  .action(async (type, options) => {
-    try {
-      await handleHook(type, options);
-    } catch (error) {
-      console.error(`Hook ${type} failed:`, error);
-      process.exit(1);
     }
   });
 
@@ -264,9 +253,13 @@ async function installPlatform(
     return { skipped, installedTo };
   }
 
+  if (platform === 'claude-code') {
+    const installedTo = await installClaudeCodePlugin(targetDir);
+    return { skipped, installedTo };
+  }
+
   const configPaths: Record<string, string> = {
     opencode: '~/.config/opencode/plugins/oficina.js',
-    'claude-code': '~/.claude/plugins/ai-office/.claude-plugin/plugin.json',
   };
 
   const configPath = configPaths[platform];
@@ -285,9 +278,6 @@ async function installPlatform(
   switch (platform) {
     case 'opencode':
       await writeOpenCodeConfig(fullPath);
-      break;
-    case 'claude-code':
-      await writeClaudeCodeConfig(fullPath);
       break;
   }
 
@@ -432,205 +422,36 @@ export default Plugin.define({
   await fs.writeFile(filePath, config.trim());
 }
 
-async function writeClaudeCodeConfig(filePath: string): Promise<void> {
+/**
+ * Copies the complete Claude Code plugin into a local marketplace. Claude Code
+ * only loads plugins registered with it, so the user runs two commands after.
+ *   - personal: `~/.claude/plugins/ai-office-marketplace/`
+ *   - project:  `<target>/.claude/plugins/ai-office-marketplace/`
+ */
+async function installClaudeCodePlugin(targetDir: string): Promise<string> {
   const fs = await import('node:fs/promises');
-  // filePath = <pluginRoot>/.claude-plugin/plugin.json
-  const manifestDir = path.dirname(filePath); // .claude-plugin
-  const pluginRoot = path.dirname(manifestDir); // ai-office/
-  const commandsDir = path.join(pluginRoot, 'commands');
-  const hooksDir = path.join(pluginRoot, 'hooks');
+  const os = await import('node:os');
 
-  await fs.mkdir(commandsDir, { recursive: true });
-  await fs.mkdir(hooksDir, { recursive: true });
+  const entryPath = fileURLToPath(import.meta.resolve('ai-office-host-claudecode'));
+  const pluginRoot = path.resolve(path.dirname(entryPath), '..');
 
-  // Manifest lives at .claude-plugin/plugin.json; version is read at runtime.
-  const pluginManifest = {
+  const isGlobal = targetDir === '~' || targetDir.startsWith('~/') || targetDir === process.cwd();
+  const root = path.join(isGlobal ? os.homedir() : targetDir, '.claude', 'plugins', 'ai-office-marketplace');
+  const dest = path.join(root, 'ai-office');
+
+  for (const item of ['.claude-plugin', 'skills', 'agents', 'commands', 'hooks']) {
+    await fs.cp(path.join(pluginRoot, item), path.join(dest, item), { recursive: true });
+  }
+
+  const marketplace = {
     name: 'ai-office',
-    version: VERSION,
-    description: 'AI-OFFICE native plugin for Claude Code multi-agent coordination',
+    owner: { name: 'SOCRAMbt' },
+    plugins: [{ name: 'ai-office', source: './ai-office' }],
   };
-  await fs.writeFile(filePath, JSON.stringify(pluginManifest, null, 2));
+  await fs.mkdir(path.join(root, '.claude-plugin'), { recursive: true });
+  await fs.writeFile(path.join(root, '.claude-plugin', 'marketplace.json'), JSON.stringify(marketplace, null, 2) + '\n', 'utf-8');
 
-  const officeCommand = `# /office Command
-Run multi-agent coordinated workflow:
-\`\`\`bash
-npx ai-office run "\$@"
-\`\`\`
-`;
-  await fs.writeFile(path.join(commandsDir, 'office.md'), officeCommand);
-
-  // Official Claude Code hooks.json shape.
-  const hooksConfig = {
-    hooks: {
-      PreToolUse: [
-        {
-          matcher: 'Edit|Write|Bash',
-          hooks: [{ type: 'command', command: 'npx ai-office hook scope-check' }],
-        },
-      ],
-      Stop: [
-        {
-          hooks: [{ type: 'command', command: 'npx ai-office hook next' }],
-        },
-      ],
-    },
-  };
-  await fs.writeFile(path.join(hooksDir, 'hooks.json'), JSON.stringify(hooksConfig, null, 2));
-}
-
-// Hook handlers for Claude Code native plugin
-async function handleHook(type: string, options: { agent?: string; reason?: string }): Promise<void> {
-  const fs = await import('node:fs/promises');
-  const path = await import('node:path');
-
-  // Fail fast BEFORE any office setup: a misconfigured scope/tripwire hook
-  // must be side-effect free. Exit 1 = misconfiguration, exit 2 = blocked op.
-  if ((type === 'scope-check' || type === 'tripwire') && !process.env.OFICINA_FILE_PATH) {
-    console.error(`${type === 'scope-check' ? 'Scope check' : 'Tripwire'}: OFICINA_FILE_PATH required`);
-    process.exit(1);
-  }
-
-  // Find the project root (.oficina directory)
-  let projectRoot = process.cwd();
-  while (projectRoot !== path.parse(projectRoot).root) {
-    try {
-      await fs.access(path.join(projectRoot, '.oficina', 'state.json'));
-      break;
-    } catch {
-      projectRoot = path.dirname(projectRoot);
-    }
-  }
-
-  const { OfficeFactory } = await import('ai-office-core');
-  const { AdapterFactory, detectPlatform } = await import('ai-office-core/host');
-
-  // Load the appropriate adapter
-  const platform = detectPlatform() || 'claude-code';
-  await loadAdapter(platform);
-  const adapter = await AdapterFactory.create(platform as PlatformType, {
-    projectRoot,
-    platformConfig: getPlatformConfig(platform),
-  });
-
-  const factory = new OfficeFactory({ host: adapter });
-  const office = factory.getPrimary(projectRoot);
-  await office.init();
-
-  switch (type) {
-    case 'scope-check': {
-      // scope-check reads state and checks if the file operation is allowed
-      // Exit code 2 = block, 0 = allow
-      // Expected env vars: OFICINA_TOOL_NAME, OFICINA_FILE_PATH, OFICINA_OPERATION
-      const toolName = process.env.OFICINA_TOOL_NAME || '';
-      const filePath = process.env.OFICINA_FILE_PATH || '';
-      const operation = process.env.OFICINA_OPERATION || 'write';
-
-      const state = await office.loadState();
-      const sessionId = process.env.OFICINA_SESSION_ID || '';
-      const binding = state.sessions[sessionId];
-      if (!binding?.cardId) {
-        console.error('Scope check: no active card for session');
-        process.exit(2);
-      }
-
-      const card = state.cards[binding.cardId];
-      if (!card) {
-        console.error('Scope check: card not found');
-        process.exit(2);
-      }
-
-      const scope = card.scope || { mayTouch: ['**'], forbidden: [] };
-      const { checkScope } = await import('ai-office-core/sandbox');
-      const verdict = await checkScope(projectRoot, filePath, {
-        mayTouch: scope.mayTouch,
-        forbidden: scope.forbidden,
-      });
-
-      if (!verdict.allowed) {
-        console.error(
-          `[OFICINA] Scope violado (${operation} vía ${toolName || 'unknown'}): ${verdict.reason} (card ${card.id})`,
-        );
-        process.exit(2);
-      }
-      process.exit(0);
-      break;
-    }
-    case 'tripwire': {
-      // tripwire checks for unauthorized changes after a tool execution
-      // Expected env vars: OFICINA_FILE_PATH, OFICINA_TOOL_NAME, OFICINA_BEFORE_HASH, OFICINA_AFTER_HASH
-      const filePath = process.env.OFICINA_FILE_PATH || '';
-
-      const state = await office.loadState();
-      const sessionId = process.env.OFICINA_SESSION_ID || '';
-      const binding = state.sessions[sessionId];
-      if (!binding?.cardId) {
-        console.error('Tripwire: no active card for session');
-        process.exit(2);
-      }
-
-      const card = state.cards[binding.cardId];
-      if (!card) {
-        console.error('Tripwire: card not found');
-        process.exit(2);
-      }
-
-      const scope = card.scope || { mayTouch: ['**'], forbidden: [] };
-      const { checkScope } = await import('ai-office-core/sandbox');
-      const verdict = await checkScope(projectRoot, filePath, {
-        mayTouch: scope.mayTouch,
-        forbidden: scope.forbidden,
-      });
-
-      if (!verdict.allowed) {
-        console.error(`[OFICINA] Tripwire: scope violado ${filePath} (card ${card.id})`);
-        process.exit(2);
-      }
-      process.exit(0);
-      break;
-    }
-    case 'next': {
-      // next hook - when a subagent finishes, check if there's work for it
-      const agentId = options.agent;
-      const _reason = options.reason;
-
-      if (!agentId) {
-        console.error('Agent ID required for next hook');
-        process.exit(1);
-      }
-
-      // Find the session for this agent
-      const state = await office.loadState();
-      const sessionEntry = Object.entries(state.sessions).find(([_, s]) => s.agentId === agentId);
-      const sessionId = sessionEntry?.[0];
-
-      if (!sessionId) {
-        console.error(`No active session for agent ${agentId}`);
-        process.exit(1);
-      }
-
-      // Auto-coordinate: check for help requests or pending cards
-      const result = await office.autoCoordinateAgent(state, agentId);
-
-      if (result) {
-        // Block the subagent from exiting and give it the new task
-        console.log(JSON.stringify({
-          decision: 'block',
-          reason: `Auto-coordination: ${result.action} -> ${result.target}`,
-          action: result.action,
-          target: result.target,
-        }));
-        process.exit(2); // Exit code 2 = block with reason
-      } else {
-        // No work, allow exit
-        console.log('No pending work for this agent');
-        process.exit(0);
-      }
-      break;
-    }
-    default:
-      console.error(`Unknown hook type: ${type}`);
-      process.exit(1);
-  }
+  return root;
 }
 
 /**
