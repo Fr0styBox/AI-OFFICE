@@ -2,42 +2,53 @@
 
 <img src="docs/assets/banner.svg" width="100%" alt="AI-OFFICE: done means the tests pass">
 
-
-A test gate and strict subagent limits for AI coding agents. Enforced by code, not by asking nicely.
-
 [![CI](https://img.shields.io/github/actions/workflow/status/SOCRAMbt/AI-OFFICE/ci.yml?style=for-the-badge&label=CI)](https://github.com/SOCRAMbt/AI-OFFICE/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/ai-office-cli?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/ai-office-cli)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933?style=for-the-badge)](https://nodejs.org)
 
-[Install](#install) · [Flags](#flags) · [How it works](#how-it-works) · [Hosts](#hosts) · [Español](README.es.md)
+### Make your coding agent prove it finished. One project, four hosts.
 
-<br><br>
+**[Claude Code](#claude-code) · [OpenCode](#opencode) · [Codex](#codex) · [Antigravity](#antigravity)** · [Español](README.es.md)
 
-<img src="docs/assets/guarantees.svg" width="100%" alt="">
+<img src="docs/assets/guarantees.svg" width="100%" alt="Test gate, agent limits, evidence">
 
 </div>
 
-<br>
+## Pick your host
 
-## Install
+<img src="docs/assets/hosts.svg" width="100%" alt="Claude Code, OpenCode, Codex, Antigravity">
+
+| Capability | Claude Code | OpenCode | Codex | Antigravity |
+|:---|:---:|:---:|:---:|:---:|
+| Blocks finishing on unverified work | ✅ | ✅ | ➖ | ⚠️ |
+| Limits parallel agents | ✅ | ✅ | ➖ | ➖ |
+| Task cards, roles, message bus | ➖ | ✅ | ➖ | ➖ |
+| Evidence saved on disk | ✅ | ✅ | ➖ | ➖ |
+| Verified in a live session | ✅ | ➖ loads | ❌ | ❌ |
+
+✅ enforced by code · ⚠️ implemented, not confirmed on the real host · ➖ instructions only or not available · ❌ not yet
+
+---
+
+## Claude Code
+
+**Install**
 
 ```bash
 claude plugin marketplace add SOCRAMbt/AI-OFFICE
 claude plugin install ai-office@ai-office
 ```
 
-Open a new session in your project and run:
+**Use.** Open a new session in your project:
 
 ```text
 /ai-office:run --maxagents 2 fix the failing checkout test
 ```
 
-## Flags
-
 | Flag | Default | Effect |
 |:---|:---:|:---|
-| `--maxagents N` | `2` | Subagents running at once. The next one is **denied**. `0` disables them. |
+| `--maxagents N` | `2` | Subagents at once. The next one is **denied**. `0` disables them. |
 | `--maxtotal N` | — | Subagents for the whole run. |
 | `--gate "cmd"` | `npm test` | Command that must exit 0 before Claude can finish. |
 
@@ -47,37 +58,18 @@ Flags go **before** the task. `--maxagents2` and `--maxagents=2` also work.
 /ai-office:run --maxagents 1 --maxtotal 3 --gate "pytest -q" fix the failing checkout test
 ```
 
-## How it works
-
-```mermaid
-flowchart LR
-    A["/ai-office:run"] --> B["Claude works"]
-    B --> C{"Spawn an agent?"}
-    C -- "over limit" --> D["Denied"]
-    D --> B
-    B --> E{"Gate"}
-    E -- "FAIL" --> B
-    E -- "PASS" --> F["Done + gate.log"]
-```
-
-## What it guarantees, and what it does not
-
-- Nothing runs until you type `/ai-office:run`. Other sessions are untouched.
-- After **3 failed gates** Claude is released and the run is reported as **NOT VERIFIED**.
+- Nothing runs until you type `/ai-office:run`.
+- After 3 failed gates Claude is released and the run is reported as **NOT VERIFIED**.
 - Evidence: `.oficina/artifacts/cc-<session>/gate.log`.
 - The gate runs your command in your shell. Use it only in projects you trust.
-- A passing gate proves your tests pass. It does not prove your tests are good, or that nobody edited them. Review the diff.
 
-## Hosts
+**Uninstall**: `claude plugin uninstall ai-office@ai-office`
 
-| Host | Status | Install |
-|:---|:---|:---|
-| **Claude Code** | Gate and limits verified live | [Above](#install) |
-| **OpenCode** | Plugin and tools load; full gated run not yet verified | [Guide](#opencode) |
-| **Codex** | Beta, not verified live | `npx ai-office-cli install --platform codex` |
-| **Antigravity** | Beta, not verified live | `npx ai-office-cli install --platform antigravity` |
+---
 
-### OpenCode
+## OpenCode
+
+**Install**
 
 ```bash
 npx ai-office-cli install --platform opencode
@@ -85,19 +77,105 @@ cd ~/.config/opencode
 npm install ai-office-core ai-office-host-opencode @opencode/plugin
 ```
 
-Restart OpenCode and ask: *"Use the oficina tools to plan and run: add input validation"*.
+**Use.** Restart OpenCode and ask in plain words:
 
-### Any other agent (instructions only, nothing enforced)
+```text
+Use the oficina tools to plan and run: add input validation to the signup form.
+Limit it to 2 parallel agents.
+```
+
+| Stage | Tools |
+|:---|:---|
+| Plan and staff | `oficina_plan` `oficina_dispatch` `oficina_spawn` `oficina_assign` `oficina_next` |
+| Coordinate | `oficina_brief` `oficina_ficha` `oficina_bus` `oficina_bus_cleanup` `oficina_escalate` |
+| Verify | `oficina_submit` `oficina_evidence` `oficina_gate` `oficina_review` |
+| Watch and stop | `oficina_status` `oficina_board` `oficina_mesa` `oficina_stop` |
+
+- A card cannot close without a passing gate and evidence for each criterion.
+- Parallel agents default to 2 (`maxParallelAgents`).
+- State and evidence live in `.oficina/`.
+
+**Uninstall**: delete `~/.config/opencode/plugins/oficina.js`.
+
+---
+
+## Codex
+
+> **Beta.** Installs and passes package tests. Not yet verified in a live session, and it does not enforce gates like Claude Code or OpenCode.
+
+**Install**
+
+```bash
+npx ai-office-cli install --platform codex --target ~
+```
+
+**Use.** Enable the plugin in the Codex plugin browser, write a card in `.oficina/artifacts/<card-id>/card.md`, then ask:
+
+```text
+Use the ai-office skill to work card T-01.
+```
+
+You get the `ai-office` skill and a session-start hook. The skill asks for real command output as evidence; Codex follows it, nothing forces it.
+
+**Uninstall**: `rm -rf ~/.codex/plugins/ai-office`
+
+---
+
+## Antigravity
+
+> **Beta.** Installs and passes package tests. Not yet verified in a live session, and it does not enforce gates like Claude Code or OpenCode.
+
+**Install**
+
+```bash
+# this project
+npx ai-office-cli install --platform antigravity
+
+# every project
+npx ai-office-cli install --platform antigravity --target ~
+```
+
+**Use.** Write a card in `.oficina/artifacts/<card-id>/card.md`, then ask:
+
+```text
+Use the ai-office skill to work card T-01.
+```
+
+You get a skill, rules, a `reviewer` subagent and a stop hook. The hook asks to continue while an active card has no result. Its response format is not yet confirmed on a real Antigravity host.
+
+**Uninstall**: delete the `ai-office` folder in `.agents/plugins/` or `~/.gemini/config/plugins/`.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Your task"] --> B["Plan and limits"]
+    B --> C["Agent works"]
+    C --> D{"Gate"}
+    D -- "FAIL" --> C
+    D -- "PASS" --> E["Done + evidence"]
+```
+
+A passing gate proves your tests pass. It does not prove they are good, or that nobody edited them. Review the diff.
+
+## Any other agent
 
 ```bash
 npx skills add SOCRAMbt/AI-OFFICE --skill proof-of-done
 ```
 
-## Troubleshooting
+## Packages
 
-- **`/ai-office:run` not found:** run `claude plugin list`, then start a new session.
-- **"No test command found":** add an npm `test` script or pass `--gate`.
-- **Uninstall:** `claude plugin uninstall ai-office@ai-office`
+| Package | Role |
+|:---|:---|
+| [`ai-office-cli`](packages/ai-office-cli) | Installer and command line |
+| [`ai-office-core`](packages/ai-office-core) | Engine: state, gates, bus |
+| [`ai-office-host-claudecode`](packages/ai-office-host-claudecode) | Claude Code |
+| [`ai-office-host-opencode`](packages/ai-office-host-opencode) | OpenCode |
+| [`ai-office-host-codex`](packages/ai-office-host-codex) | Codex |
+| [`ai-office-host-antigravity`](packages/ai-office-host-antigravity) | Antigravity |
 
 ## Development
 
@@ -106,7 +184,11 @@ git clone https://github.com/SOCRAMbt/AI-OFFICE && cd AI-OFFICE
 npm ci && npm run build && npm test
 ```
 
+<div align="center">
+
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · MIT
+
+</div>
 
 <details>
 <summary>Project facts</summary>
