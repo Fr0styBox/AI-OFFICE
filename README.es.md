@@ -24,7 +24,7 @@ Abre una sesión nueva y escribe `/ai-office:run arregla el test que falla`.
 
 <p align="center"><img src="docs/assets/demo.gif" width="900" alt="Una sesión real: el gate falla, Claude arregla el bug, el gate pasa"><br><sub>Una sesión real de Claude Code, reproducida y resumida.</sub></p>
 
-> **Estado:** Claude Code está verificado en una sesión real. OpenCode carga y falta verificar una corrida completa. Codex y Antigravity son beta. npm todavía publica `5.0.5`, así que los instaladores por `npx` entregan esa versión hasta que salga la `5.3.0`.
+> **Estado:** Claude Code está verificado en una sesión real. OpenCode carga y falta verificar una corrida completa. Codex y Antigravity son beta.
 
 <div align="center">
 
