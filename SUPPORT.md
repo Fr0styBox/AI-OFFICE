@@ -3,7 +3,6 @@
 ## Getting Help
 - **GitHub Issues**: [Report bugs or request features](https://github.com/SOCRAMbt/AI-OFFICE/issues/new/choose)
 - **GitHub Discussions**: [Ask questions, share ideas](https://github.com/SOCRAMbt/AI-OFFICE/discussions)
-- **Email**: support@ai-office.dev (for security issues, see SECURITY.md)
 
 ## Resources
 - **Documentation**: [docs/](https://github.com/SOCRAMbt/AI-OFFICE/tree/main/docs)
@@ -12,7 +11,7 @@
 - **Developing**: [Contributing guide](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/DEVELOPING.md)
 
 ## Commercial Support
-For enterprise support, SLAs, or custom integrations, contact: enterprise@ai-office.dev
+For custom integrations, open an issue: https://github.com/SOCRAMbt/AI-OFFICE/issues
 
 ## Community
 - **GitHub Discussions**: Best place for questions and feature requests
@@ -26,10 +25,10 @@ For enterprise support, SLAs, or custom integrations, contact: enterprise@ai-off
 
 ## FAQ
 **Q: Which hosts are fully supported?**
-A: Only OpenCode is Stable (verified in CI). Claude Code, Codex, Antigravity are Beta/Preview — installers work but hooks not verified in real host.
+A: See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 **Q: How do I report a security issue?**
-A: Use GitHub Security Advisories or email security@ai-office.dev. Do NOT open public issues.
+A: See SECURITY.md. Do NOT post details in a public issue.
 
 **Q: Can I use AI-OFFICE with other agents?**
 A: Yes, via the `proof-of-done` skill (instructions only, no gates engine). Works with any agent.

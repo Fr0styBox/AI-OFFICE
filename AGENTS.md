@@ -79,7 +79,7 @@ npm run smoke
 ### ai-office-host-opencode
 - **Entry**: `src/OpenCodeAdapter.ts`
 - **Dependencies**: `ai-office-core`, `zod`
-- **Peer**: `@opencode-ai/plugin`
+- **Peer**: `@opencode/plugin`
 - **Contains**: All plugin logic (spawner, mesa render, hooks, tripwire, auto-continuation)
 
 ### ai-office-host-codex
@@ -150,7 +150,7 @@ npm run test
 
 ### E2E Tests
 ```bash
-npm run test:e2e
+npm test
 ```
 
 ## TypeScript Config

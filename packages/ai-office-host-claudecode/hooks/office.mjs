@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const RUN_COMMAND = /^\s*\/(ai-office:)?run(\s|$)/;
+const RUN_COMMAND = /^\s*\/ai-office:run(\s|$)/;
 const SPAWN_TOOLS = new Set(['Agent', 'Task']);
 const PENDING_TTL_MS = 60_000;
 const MAX_GATE_FAILURES = 3;

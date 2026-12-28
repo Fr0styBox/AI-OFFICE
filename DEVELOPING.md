@@ -20,8 +20,8 @@ ai-office-audit/
 ├── packages/
 │   ├── ai-office-core              # Core engine (ZERO platform deps)
 │   ├── ai-office-cli               # Unified CLI (bin: ai-office)
-│   ├── ai-office-host-opencode     # OpenCode adapter (Stable)
-│   ├── ai-office-host-claudecode   # Claude Code adapter (Beta)
+│   ├── ai-office-host-opencode     # OpenCode adapter
+│   ├── ai-office-host-claudecode   # Claude Code adapter
 │   ├── ai-office-host-codex        # Codex adapter (Beta)
 │   └── ai-office-host-antigravity  # Antigravity adapter (Preview)
 ├── .github/workflows/              # CI/CD
@@ -59,14 +59,14 @@ npx ai-office-cli install --platform antigravity
 
 ## Testing
 - Unit: `npm run test` (all packages)
-- E2E per host: `npm run test:e2e:opencode` etc. (SKIP if binary missing)
+- E2E per host: `npm test
 - Coverage: `npm run coverage` (core 90%, adapters 80%)
 
 ## Release Process
 1. Changeset: `npx changeset` → `npx changeset version`
 2. Merge to main → CI must pass
-3. Tag: `git tag vX.Y.Z && git push origin vX.Y.Z`
-4. `publish.yml` publishes via OIDC (no NPM_TOKEN)
+3. Publish a GitHub release for the version
+4. `publish.yml` runs and publishes the six packages
 5. Verify provenance on npm
 
 ## Debugging

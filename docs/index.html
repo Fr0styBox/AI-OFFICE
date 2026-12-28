@@ -136,13 +136,13 @@
         <tr style="background:var(--panel);"><th style="padding:12px;text-align:left;border:1px solid var(--line);">Agent</th><th style="padding:12px;text-align:center;border:1px solid var(--line);">Status</th><th style="padding:12px;text-align:left;border:1px solid var(--line);">How it plugs in</th><th style="padding:12px;text-align:center;border:1px solid var(--line);">Verified in real host</th></tr>
       </thead>
       <tbody>
-        <tr><td style="padding:12px;border:1px solid var(--line);"><b>OpenCode</b></td><td style="text-align:center;padding:12px;border:1px solid var(--line);"><span style="color:var(--green);">✅ Stable</span></td><td style="padding:12px;border:1px solid var(--line);">Native plugin</td><td style="text-align:center;padding:12px;border:1px solid var(--line);">✅ Yes</td></tr>
-        <tr><td style="padding:12px;border:1px solid var(--line);"><b>Claude Code</b></td><td style="text-align:center;padding:12px;border:1px solid var(--line);"><span style="color:var(--yellow);">🟡 Beta</span></td><td style="padding:12px;border:1px solid var(--line);">`.claude-plugin/plugin.json` + skills, agents, commands, hooks (CLI `claude`)</td><td style="text-align:center;padding:12px;border:1px solid var(--line);">❌ No (hooks need binary)</td></tr>
+        <tr><td style="padding:12px;border:1px solid var(--line);"><b>OpenCode</b></td><td style="text-align:center;padding:12px;border:1px solid var(--line);"><span style="color:var(--green);">🔵 Loads</span></td><td style="padding:12px;border:1px solid var(--line);">Engine with cards and evidence</td></tr>
+        <tr><td style="padding:12px;border:1px solid var(--line);"><b>Claude Code</b></td><td style="text-align:center;padding:12px;border:1px solid var(--line);"><span style="color:var(--green);">✅ Verified</span></td><td style="padding:12px;border:1px solid var(--line);">Test gate and subagent limits</td></tr>
         <tr><td style="padding:12px;border:1px solid var(--line);"><b>Codex</b></td><td style="text-align:center;padding:12px;border:1px solid var(--line);"><span style="color:var(--yellow);">🟡 Beta</span></td><td style="padding:12px;border:1px solid var(--line);">`.codex-plugin/plugin.json` + skills, hooks (CLI `codex`)</td><td style="text-align:center;padding:12px;border:1px solid var(--line);">❌ No (needs binary)</td></tr>
         <tr><td style="padding:12px;border:1px solid var(--line);"><b>Antigravity</b></td><td style="text-align:center;padding:12px;border:1px solid var(--line);"><span style="color:var(--yellow);">🟡 Beta</span></td><td style="padding:12px;border:1px solid var(--line);">`plugin.json` + skills, rules, agents, hooks (CLI `agy`)</td><td style="text-align:center;padding:12px;border:1px solid var(--line);">❌ No (needs binary)</td></tr>
       </tbody>
     </table>
-    <p style="margin-top:12px;color:var(--dim);font-size:14px;">> <b>Honesty Policy</b>: "Not tested = not certified". Only OpenCode is Stable. Others are Beta/Preview until real-host verification.</p>
+    <p style="margin-top:12px;color:var(--dim);font-size:14px;">> <b>Honesty Policy</b>: "Not tested = not certified". Only Claude Code has a verified live run.</p>
   </div>
 </section>
 

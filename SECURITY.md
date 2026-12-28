@@ -7,7 +7,7 @@
 | < 5.0   | ❌ No     |
 
 ## Reporting a Vulnerability
-Report security issues privately via GitHub Security Advisories or email security@ai-office.dev. Do NOT open public issues for vulnerabilities.
+Do NOT post vulnerability details in a public issue. Open an issue titled "Security contact request" with no details, and the maintainer will arrange a private channel.
 
 ## Scope
 AI-OFFICE is a multi-host agent orchestration framework. This policy covers:

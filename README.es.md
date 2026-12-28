@@ -11,6 +11,21 @@
 
 **[Claude Code](#claude-code) · [OpenCode](#opencode) · [Codex](#codex) · [Antigravity](#antigravity)** · [English](README.md)
 
+</div>
+
+## Empieza en 30 segundos (Claude Code)
+
+```bash
+claude plugin marketplace add SOCRAMbt/AI-OFFICE
+claude plugin install ai-office@ai-office
+```
+
+Abre una sesión nueva y escribe `/ai-office:run arregla el test que falla`.
+
+> **Estado:** Claude Code está verificado en una sesión real. OpenCode carga y falta verificar una corrida completa. Codex y Antigravity son beta. npm todavía publica `5.0.5`, así que los instaladores por `npx` entregan esa versión hasta que salga la `5.3.0`.
+
+<div align="center">
+
 <img src="docs/assets/office.es.svg" width="100%" alt="Dos agentes trabajan en dos escritorios; el tercero no pasa hasta que se libera uno">
 
 <br>
@@ -34,13 +49,13 @@
 
 | Capacidad | Claude Code | OpenCode | Codex | Antigravity |
 |:---|:---:|:---:|:---:|:---:|
-| Impide cerrar trabajo sin verificar | ✅ | ✅ | ➖ | ⚠️ |
+| Se niega a dar por hecho lo no verificado | ✅ al terminar | ✅ al cerrar la card | ➖ | ➖ |
 | Limita agentes en paralelo | ✅ | ✅ | ➖ | ➖ |
 | Cards, roles y bus de mensajes | ➖ | ✅ | ➖ | ➖ |
 | Evidencia guardada en disco | ✅ | ✅ | ➖ | ➖ |
 | Verificado en una sesión real | ✅ | ➖ carga | ❌ | ❌ |
 
-✅ se cumple por código · ⚠️ implementado, sin confirmar en el host real · ➖ solo instrucciones o no disponible · ❌ todavía no
+✅ se cumple por código · ➖ solo instrucciones o no disponible · ❌ todavía no
 
 ---
 
@@ -63,9 +78,9 @@ claude plugin install ai-office@ai-office
 |:---|:---:|:---|
 | `--maxagents N` | `2` | Subagentes a la vez. El siguiente se **deniega**. `0` los desactiva. |
 | `--maxtotal N` | — | Subagentes en toda la corrida. |
-| `--gate "cmd"` | `npm test` | Comando que debe salir con 0 para que Claude pueda terminar. |
+| `--gate "cmd"` | `npm test` | Comando que debe salir con 0 para que Claude pueda terminar. Corta a los 9 minutos. |
 
-Las flags van **antes** de la tarea. También valen `--maxagents2` y `--maxagents=2`.
+Sin `--gate`, tu `package.json` necesita un script `test`; si no, la corrida termina **NOT VERIFIED**. Las flags van **antes** de la tarea. También valen `--maxagents2` y `--maxagents=2`.
 
 ```text
 /ai-office:run --maxagents 1 --maxtotal 3 --gate "pytest -q" arregla el test que falla en el checkout
@@ -108,7 +123,7 @@ Limítalo a 2 agentes en paralelo.
 - Por defecto hay 2 agentes en paralelo (`maxParallelAgents`).
 - El estado y la evidencia viven en `.oficina/`.
 
-**Desinstalar**: borra `~/.config/opencode/plugins/oficina.js`.
+**Desinstalar**: borra `~/.config/opencode/plugins/oficina.js` y ejecuta `npm uninstall ai-office-core ai-office-host-opencode @opencode/plugin` en `~/.config/opencode`.
 
 ---
 
@@ -128,9 +143,9 @@ npx ai-office-cli install --platform codex --target ~
 Usa la skill ai-office para trabajar la card T-01.
 ```
 
-Incluye la skill `ai-office` y un hook de inicio de sesión. La skill pide salida real de comandos como evidencia; Codex la sigue, pero nada lo obliga.
+Incluye la skill `ai-office`. Su hook de inicio solo agrega contexto si ya existe una oficina (`.oficina/state.json`); una card escrita a mano no la crea. La skill pide salida real de comandos como evidencia; Codex la sigue, pero nada lo obliga.
 
-**Desinstalar**: `rm -rf ~/.codex/plugins/ai-office`
+**Desinstalar**: borra `~/.codex/plugins/ai-office` y su entrada en `~/.agents/plugins/marketplace.json`.
 
 ---
 
@@ -154,7 +169,7 @@ npx ai-office-cli install --platform antigravity --target ~
 Usa la skill ai-office para trabajar la card T-01.
 ```
 
-Incluye una skill, reglas, un subagente `reviewer` y un hook de cierre. El hook pide continuar mientras haya una card activa sin resultado. Su formato de respuesta todavía no está confirmado en un Antigravity real.
+Incluye una skill, reglas, y un subagente `reviewer`. También trae un hook de cierre, pero en este flujo no actúa: necesita `.oficina/state.json` y no está confirmado en un Antigravity real.
 
 **Desinstalar**: borra la carpeta `ai-office` en `.agents/plugins/` o `~/.gemini/config/plugins/`.
 
@@ -169,6 +184,7 @@ flowchart LR
     C --> D{"Gate"}
     D -- "FAIL" --> C
     D -- "PASS" --> E["Terminado + evidencia"]
+    D -- "3 fallos (Claude Code)" --> F["NOT VERIFIED"]
 ```
 
 Un gate en verde prueba que tus tests pasan. No prueba que sean buenos, ni que nadie los haya editado. Revisa el diff.

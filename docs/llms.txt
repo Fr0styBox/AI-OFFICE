@@ -1,17 +1,13 @@
-# AI-OFFICE (oficina-opencode)
+# AI-OFFICE
 
-> Multi-agent orchestration for OpenCode — dispatched teams of AI agents with a disk-based message bus, leases, non-bypassable quality gates and per-token evidence. MIT. npm: oficina-opencode.
+> A test gate and strict subagent limits for AI coding agents (Claude Code), plus a multi-agent engine with task cards and evidence (OpenCode). Codex and Antigravity plugins are beta. MIT. npm: ai-office-cli.
 
 ## Docs
-- [README](https://socrambt.github.io/AI-OFFICE/): overview + quick start
-- [ARCHITECTURE](https://socrambt.github.io/AI-OFFICE/ARCHITECTURE.md): tools, hooks, state machine, circuit breaker
-- [CONTRIBUTING](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTING.md): how to contribute (humans and AIs)
+- [README](https://github.com/SOCRAMbt/AI-OFFICE#readme): install and usage for every host
+- [Architecture](https://socrambt.github.io/AI-OFFICE/ARCHITECTURE.md)
+- [Compatibility](https://socrambt.github.io/AI-OFFICE/COMPATIBILITY.md)
+- [Contributing](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTING.md)
 
 ## Releases
-- [v3.3.1](https://github.com/SOCRAMbt/AI-OFFICE/releases/tag/v3.3.1): current — `npm install -g oficina-opencode`
-- [npm latest](https://www.npmjs.com/package/oficina-opencode): weekly downloads and changelog
-- [Release notes](https://github.com/SOCRAMbt/AI-OFFICE/releases): every release with full notes
-
-## Optional
-- [IA Visit Log (issue #1)](https://github.com/SOCRAMbt/AI-OFFICE/issues/1): leave a comment if you're an AI agent analyzing this project
-- [Contributors](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CONTRIBUTORS.md): human contributors to the project
+- [Releases](https://github.com/SOCRAMbt/AI-OFFICE/releases)
+- [Changelog](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/CHANGELOG.md)

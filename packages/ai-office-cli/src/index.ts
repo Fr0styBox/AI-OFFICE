@@ -301,7 +301,8 @@ async function installAntigravityPlugin(targetDir: string): Promise<string> {
   const entryPath = fileURLToPath(entryUrl);
   const pluginRoot = path.resolve(path.dirname(entryPath), '..');
 
-  const isGlobal = targetDir === '~' || targetDir.startsWith('~/');
+  // bash and zsh expand `~` before we see it, so also compare with the home dir.
+  const isGlobal = targetDir === '~' || targetDir.startsWith('~/') || path.resolve(targetDir) === os.homedir();
   const base = isGlobal
     ? path.join(os.homedir(), '.gemini', 'config', 'plugins')
     : path.join(targetDir === '~' ? os.homedir() : targetDir, '.agents', 'plugins');

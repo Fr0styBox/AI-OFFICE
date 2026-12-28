@@ -13,14 +13,10 @@ npx ai-office-cli install --platform=antigravity
 - Validation: `agy plugin validate --strict`
 
 ## Usage
-```bash
-# In Antigravity session, use the skill `oficina`
-ai-office run "your task"
-```
+In a session, ask: *"Use the ai-office skill to work card T-01."*
 
 ## API
 Implements all 14 `HostAdapter` methods via `agy` CLI.
 
 ## Links
-- [Migration guide](../../docs/migration-guide.md)
 - [Issues](https://github.com/SOCRAMbt/AI-OFFICE/issues)

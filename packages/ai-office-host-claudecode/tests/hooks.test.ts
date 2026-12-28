@@ -33,6 +33,10 @@ describe('parseFlags', () => {
 });
 
 describe('agent limits', () => {
+  it('ignores another /run command', () => {
+    event('UserPromptSubmit', { prompt: '/run the app' });
+    expect(spawn()).toEqual({});
+  });
   it('does nothing without a run', () => {
     expect(spawn()).toEqual({});
   });

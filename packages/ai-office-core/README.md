@@ -45,9 +45,6 @@ await office.savePlan(state, [
     gate: "npm test && npm run build"
   }
 ]);
-
-// Dispatch agents
-await office.dispatch(state);
 ```
 
 ## Architecture
@@ -125,7 +122,6 @@ await office.init();
 
 const state = await office.loadState();
 await office.savePlan(state, cards);
-await office.dispatch(state);
 ```
 
 ### OfficeFactory

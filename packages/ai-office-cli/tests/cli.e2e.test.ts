@@ -126,6 +126,14 @@ describe('CLI E2E (smoke)', () => {
     }
   })
 
+  it('install antigravity treats the expanded home directory as global', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'aio-home-'))
+    const { code, stderr } = await cli(['install', '--platform', 'antigravity', '--target', home, '--json'], { HOME: home, USERPROFILE: home })
+    expect(code, stderr).toBe(0)
+    await expect(fs.access(path.join(home, '.gemini', 'config', 'plugins', 'ai-office', 'plugin.json'))).resolves.toBeUndefined()
+    await fs.rm(home, { recursive: true, force: true })
+  })
+
   it('install claude-code copies a complete plugin and marketplace', async () => {
     const target = await fs.mkdtemp(path.join(os.tmpdir(), 'aio-cc-'))
     const { code, stderr } = await cli(['install', '--platform', 'claude-code', '--target', target, '--json'])

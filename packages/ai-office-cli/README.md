@@ -5,10 +5,10 @@ Unified CLI for AI-OFFICE multi-agent orchestration.
 ## Overview
 
 The `ai-office` CLI installs and manages AI-OFFICE across multiple AI hosts:
-- **OpenCode** (Stable) — native plugin
-- **Claude Code** (Beta) — local plugin copy
-- **Codex** (Beta) — local plugin + marketplace.json
-- **Antigravity** (Beta) — local plugin copy
+- **OpenCode** — native plugin
+- **Claude Code** — marketplace plugin
+- **Codex** (beta) — local plugin + marketplace.json
+- **Antigravity** (beta) — local plugin copy
 
 AI-OFFICE never calls model APIs itself — it orchestrates agents inside your host.
 
@@ -26,12 +26,11 @@ npx ai-office-cli install
 
 | Command | Description |
 |---------|-------------|
-| `ai-office install` | Detects your host and installs AI-OFFICE |
+| `ai-office install` | Asks which host and installs AI-OFFICE |
 | `ai-office install --platform <name>` | Install for specific host |
 | `ai-office run "<task>"` | Run multi-agent workflow |
 | `ai-office detect` | Detect available hosts |
 | `ai-office config` | Show configuration |
-| `ai-office hook` | Internal hook handlers |
 
 ### Platform Options
 
@@ -56,8 +55,9 @@ ai-office install --platform opencode
   → Registers tools, hooks, auto-continuation
 
 ai-office install --platform claude-code
-  → Copies .claude-plugin/ + skills + hooks + agents + commands
-  → Creates hooks for scope-check + auto-continuation
+  → Copies the plugin into ~/.claude/plugins/ai-office-marketplace/
+  → Then run: claude plugin marketplace add <that folder>
+  → Then run: claude plugin install ai-office@ai-office
 
 ai-office install --platform codex
   → Copies .codex-plugin/ + skills + hooks

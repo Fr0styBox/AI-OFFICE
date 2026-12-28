@@ -13,10 +13,7 @@ npx ai-office-cli install --platform=codex
 - Skills: `ai-office` skill registered via `hooks.json` + `session_start.mjs`
 
 ## Usage
-```bash
-# Ask Codex to use the skill `oficina`
-ai-office run "your task"
-```
+In a session, ask: *"Use the ai-office skill to work card T-01."*
 
 ## Hooks Used
 | Hook | Purpose |
@@ -27,5 +24,4 @@ ai-office run "your task"
 Implements all 14 `HostAdapter` methods via JSON-RPC over stdio.
 
 ## Links
-- [Migration guide](../../docs/migration-guide.md)
 - [Issues](https://github.com/SOCRAMbt/AI-OFFICE/issues)

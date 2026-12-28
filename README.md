@@ -11,6 +11,21 @@
 
 **[Claude Code](#claude-code) · [OpenCode](#opencode) · [Codex](#codex) · [Antigravity](#antigravity)** · [Español](README.es.md)
 
+</div>
+
+## Start in 30 seconds (Claude Code)
+
+```bash
+claude plugin marketplace add SOCRAMbt/AI-OFFICE
+claude plugin install ai-office@ai-office
+```
+
+Open a new session and type `/ai-office:run fix the failing test`.
+
+> **Status:** Claude Code is verified in a live session. OpenCode loads; a full run is not verified yet. Codex and Antigravity are beta. npm still serves `5.0.5`, so the `npx` installers deliver that version until `5.3.0` is published.
+
+<div align="center">
+
 <img src="docs/assets/office.svg" width="100%" alt="Two agents work at two desks; a third is denied at the door until a desk is free">
 
 <br>
@@ -34,13 +49,13 @@
 
 | Capability | Claude Code | OpenCode | Codex | Antigravity |
 |:---|:---:|:---:|:---:|:---:|
-| Blocks finishing on unverified work | ✅ | ✅ | ➖ | ⚠️ |
+| Refuses to call unverified work done | ✅ finish | ✅ card close | ➖ | ➖ |
 | Limits parallel agents | ✅ | ✅ | ➖ | ➖ |
 | Task cards, roles, message bus | ➖ | ✅ | ➖ | ➖ |
 | Evidence saved on disk | ✅ | ✅ | ➖ | ➖ |
 | Verified in a live session | ✅ | ➖ loads | ❌ | ❌ |
 
-✅ enforced by code · ⚠️ implemented, not confirmed on the real host · ➖ instructions only or not available · ❌ not yet
+✅ enforced by code · ➖ instructions only or not available · ❌ not yet
 
 ---
 
@@ -63,9 +78,9 @@ claude plugin install ai-office@ai-office
 |:---|:---:|:---|
 | `--maxagents N` | `2` | Subagents at once. The next one is **denied**. `0` disables them. |
 | `--maxtotal N` | — | Subagents for the whole run. |
-| `--gate "cmd"` | `npm test` | Command that must exit 0 before Claude can finish. |
+| `--gate "cmd"` | `npm test` | Command that must exit 0 before Claude can finish. Times out after 9 minutes. |
 
-Flags go **before** the task. `--maxagents2` and `--maxagents=2` also work.
+Without `--gate`, your `package.json` needs a `test` script, or the run ends **NOT VERIFIED**. Flags go **before** the task. `--maxagents2` and `--maxagents=2` also work.
 
 ```text
 /ai-office:run --maxagents 1 --maxtotal 3 --gate "pytest -q" fix the failing checkout test
@@ -108,7 +123,7 @@ Limit it to 2 parallel agents.
 - Parallel agents default to 2 (`maxParallelAgents`).
 - State and evidence live in `.oficina/`.
 
-**Uninstall**: delete `~/.config/opencode/plugins/oficina.js`.
+**Uninstall**: delete `~/.config/opencode/plugins/oficina.js`, then run `npm uninstall ai-office-core ai-office-host-opencode @opencode/plugin` in `~/.config/opencode`.
 
 ---
 
@@ -128,9 +143,9 @@ npx ai-office-cli install --platform codex --target ~
 Use the ai-office skill to work card T-01.
 ```
 
-You get the `ai-office` skill and a session-start hook. The skill asks for real command output as evidence; Codex follows it, nothing forces it.
+You get the `ai-office` skill. Its session-start hook only adds context when an office already exists (`.oficina/state.json`); a hand-written card does not create one. The skill asks for real command output as evidence; Codex follows it, nothing forces it.
 
-**Uninstall**: `rm -rf ~/.codex/plugins/ai-office`
+**Uninstall**: delete `~/.codex/plugins/ai-office` and its entry in `~/.agents/plugins/marketplace.json`.
 
 ---
 
@@ -154,7 +169,7 @@ npx ai-office-cli install --platform antigravity --target ~
 Use the ai-office skill to work card T-01.
 ```
 
-You get a skill, rules, a `reviewer` subagent and a stop hook. The hook asks to continue while an active card has no result. Its response format is not yet confirmed on a real Antigravity host.
+You get a skill, rules, and a `reviewer` subagent. A stop hook ships too, but it does not take effect in this flow: it needs `.oficina/state.json`, and it is not confirmed on a real Antigravity host.
 
 **Uninstall**: delete the `ai-office` folder in `.agents/plugins/` or `~/.gemini/config/plugins/`.
 
@@ -169,6 +184,7 @@ flowchart LR
     C --> D{"Gate"}
     D -- "FAIL" --> C
     D -- "PASS" --> E["Done + evidence"]
+    D -- "3 fails (Claude Code)" --> F["NOT VERIFIED"]
 ```
 
 A passing gate proves your tests pass. It does not prove they are good, or that nobody edited them. Review the diff.
