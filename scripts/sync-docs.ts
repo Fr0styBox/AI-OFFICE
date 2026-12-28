@@ -46,7 +46,6 @@ async function main() {
   const snapshot = await readCatalogSnapshot(projectRoot)
 
   const facts = await computeFacts({ projectRoot, catalogSnapshot: snapshot })
-  const block = `${FACTS_BEGIN}\n${renderFactsBlock(facts)}\n${FACTS_END}`
 
   let drifted = 0
   for (const relative of TARGETS) {
@@ -65,6 +64,8 @@ async function main() {
       continue
     }
 
+    const lang = relative.endsWith(".es.md") ? "es" : "en"
+    const block = `${FACTS_BEGIN}\n${renderFactsBlock(facts, lang)}\n${FACTS_END}`
     const updated = replaceFactsBlock(content, block)
     // Normalize line endings for comparison (handle CRLF vs LF)
     const normalizeLineEndings = (s: string) => s.replace(/\r\n/g, "\n")

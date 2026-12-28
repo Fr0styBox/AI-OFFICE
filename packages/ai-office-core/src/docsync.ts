@@ -191,26 +191,27 @@ export async function computeFacts(options: ComputeFactsOptions): Promise<Projec
 }
 
 /** Renderiza el bloque generado. */
-export function renderFactsBlock(facts: ProjectFacts): string {
+export function renderFactsBlock(facts: ProjectFacts, lang: "es" | "en" = "es"): string {
+  const t = (es: string, en: string): string => (lang === "es" ? es : en)
   const rows: string[] = []
   rows.push(`| | |`)
   rows.push(`|---|---|`)
-  rows.push(`| **Paquete** | \`${facts.packageName}\` v${facts.version} |`)
+  rows.push(`| **${t("Paquete", "Package")}** | \`${facts.packageName}\` v${facts.version} |`)
   rows.push(`| **Tools** | ${facts.tools} |`)
   rows.push(`| **Hooks** | ${facts.hooks} |`)
-  rows.push(`| **API de plugin** | \`@opencode/plugin@${facts.pluginApi.version}\` |`)
+  rows.push(`| **${t("API de plugin", "Plugin API")}** | \`@opencode/plugin@${facts.pluginApi.version}\` |`)
   rows.push(`| **Node** | ${facts.runtime.node} |`)
   if (facts.catalog) {
     rows.push(
-      `| **Catálogo** | ${facts.catalog.agents} agentes resolubles en ${facts.catalog.divisions} divisiones |`,
+      `| **${t("Catálogo", "Catalog")}** | ${facts.catalog.agents} ${t("agentes resolubles en", "resolvable agents in")} ${facts.catalog.divisions} ${t("divisiones", "divisions")} |`,
     )
-    rows.push(`| **Divisiones** | ${facts.catalog.divisionList.join(", ")} |`)
+    rows.push(`| **${t("Divisiones", "Divisions")}** | ${facts.catalog.divisionList.join(", ")} |`)
     // Source provenance in comment for traceability
     if (facts.catalog.sourceCommit) {
       rows.push(`<!-- Catalog source: ${facts.catalog.source} @ ${facts.catalog.sourceCommit} -->`)
     }
   } else {
-    rows.push(`| **Catálogo** | (no se pudo escanear en esta máquina) |`)
+    rows.push(`| **${t("Catálogo", "Catalog")}** | ${t("(no se pudo escanear en esta máquina)", "(could not be scanned on this machine)")} |`)
   }
   return rows.join("\n")
 }

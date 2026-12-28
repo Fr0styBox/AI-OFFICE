@@ -82,6 +82,14 @@ describe("Hechos del proyecto", () => {
   })
 })
 
+describe("Idioma del bloque", () => {
+  it("en ingles no deja etiquetas en espanol", async () => {
+    const bloque = renderFactsBlock(await computeFacts({ projectRoot }), "en")
+    expect(bloque).toContain("**Package**")
+    expect(bloque).not.toMatch(/Paquete|Catálogo|Divisiones|agentes/)
+  })
+})
+
 describe("Snapshot del catalogo", () => {
   it("esta versionado y es coherente", async () => {
     const snapshot = await readCatalogSnapshot(projectRoot)
@@ -116,7 +124,7 @@ describe("Los documentos del repo estan al dia", () => {
     expect(bloque).not.toBeNull()
 
     const facts = await computeFacts({ projectRoot, catalogSnapshot: await readCatalogSnapshot(projectRoot) })
-    const esperado = `${FACTS_BEGIN}\n${renderFactsBlock(facts)}\n${FACTS_END}`
+    const esperado = `${FACTS_BEGIN}\n${renderFactsBlock(facts, "en")}\n${FACTS_END}`
 
     // Si esto falla, el gate del CI (`npm run docs:check`) tambien falla.
     // Normalize line endings for comparison (CRLF vs LF)

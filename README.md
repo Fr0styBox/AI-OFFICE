@@ -227,13 +227,13 @@ npm ci && npm run build && npm test
 <!-- BEGIN GENERATED: facts -->
 | | |
 |---|---|
-| **Paquete** | `ai-office` v5.3.0 |
+| **Package** | `ai-office` v5.3.0 |
 | **Tools** | 18 |
 | **Hooks** | 7 |
-| **API de plugin** | `@opencode/plugin@2.3.2` |
+| **Plugin API** | `@opencode/plugin@2.3.2` |
 | **Node** | >=22 |
-| **Catálogo** | 258 agentes resolubles en 18 divisiones |
-| **Divisiones** | academic, design, engineering, finance, game-development, gis, healthcare, marketing, paid-media, product, project-management, research, sales, spatial-computing, specialized, strategy, support, testing |
+| **Catalog** | 258 resolvable agents in 18 divisions |
+| **Divisions** | academic, design, engineering, finance, game-development, gis, healthcare, marketing, paid-media, product, project-management, research, sales, spatial-computing, specialized, strategy, support, testing |
 <!-- Catalog source: agency-agents @ 4e3ac3c -->
 <!-- END GENERATED: facts -->
 
