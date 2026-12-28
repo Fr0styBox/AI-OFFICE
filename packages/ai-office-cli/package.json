@@ -17,7 +17,7 @@
     }
   },
   "bin": {
-    "ai-office": "./dist/index.js"
+    "ai-office": "dist/index.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
