@@ -32,11 +32,11 @@
   "author": "SOCRAMbt <noreply@github.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SOCRAMbt/ai-office.git"
+    "url": "git+https://github.com/SOCRAMbt/AI-OFFICE.git"
   },
-  "homepage": "https://github.com/SOCRAMbt/ai-office#readme",
+  "homepage": "https://github.com/SOCRAMbt/AI-OFFICE#readme",
   "bugs": {
-    "url": "https://github.com/SOCRAMbt/ai-office/issues"
+    "url": "https://github.com/SOCRAMbt/AI-OFFICE/issues"
   },
   "publishConfig": {
     "access": "public"
