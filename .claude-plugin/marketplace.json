@@ -6,7 +6,7 @@
     {
       "name": "ai-office",
       "source": "./packages/ai-office-host-claudecode",
-      "description": "Strict subagent limits and a test gate: Claude cannot finish until your tests pass."
+      "description": "A hook-enforced office for Claude Code: cards, agents, message bus, independent review, subagent limits and a test gate."
     }
   ]
 }

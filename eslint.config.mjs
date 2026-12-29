@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename)
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', '*.config.js', '*.config.ts', 'turbo.json', '*.d.ts', '*.js', '*.mjs', '.agents/**', '.github/**', 'benchmarks/**', 'scripts/**', 'skills/**', 'docs/**', 'examples/**', '**/dist/**', '**/tests/**', '**/*.test.ts', '**/*.spec.ts', '**/vitest.config.ts', '**/*.e2e.test.ts', '**/*.config.ts', '*.md', '*.json', '*.yml', '*.yaml', 'src/v1.ts', 'src/v2.ts'],
+    ignores: ['dist/**', 'node_modules/**', '**/*.mjs', '*.config.js', '*.config.ts', 'turbo.json', '*.d.ts', '*.js', '*.mjs', '.agents/**', '.github/**', 'benchmarks/**', 'scripts/**', 'skills/**', 'docs/**', 'examples/**', '**/dist/**', '**/tests/**', '**/*.test.ts', '**/*.spec.ts', '**/vitest.config.ts', '**/*.e2e.test.ts', '**/*.config.ts', '*.md', '*.json', '*.yml', '*.yaml', 'src/v1.ts', 'src/v2.ts'],
   },
   {
     files: ['**/*.ts', '**/*.tsx'],

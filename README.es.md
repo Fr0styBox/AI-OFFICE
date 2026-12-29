@@ -24,9 +24,7 @@ Abre una sesión nueva y escribe `/ai-office:run arregla el test que falla`.
 
 <p align="center"><img src="docs/assets/demo.gif" width="900" alt="Una sesión real: el gate falla, Claude arregla el bug, el gate pasa"><br><sub>Una sesión real de Claude Code, reproducida y resumida.</sub></p>
 
-> **Estado:** Claude Code se verificó en una sesión real (2.1.358); los arreglos posteriores solo tienen comprobaciones automáticas. En OpenCode (2.6.7) el plugin carga y lanza un subagente; falta verificar el cierre completo de una card con un modelo real. Codex y Antigravity son beta.
-
-> **npm 5.3.0 está por detrás de este repositorio.** Este README describe `main`. En los paquetes publicados 5.3.0, una corrida con un worker vinculado no se puede cerrar, una card puede llegar a done sin review, OpenCode nunca lanza subagentes, `ai-office run` falla en todos los hosts, los adaptadores de Codex y Antigravity están rotos y el instalador de Codex puede sobrescribir un `marketplace.json` existente (haz una copia antes). Los arreglos aún no se publicaron; mira el [changelog](CHANGELOG.md#unreleased). En 5.3.0 los hooks de Claude Code además cuentan contra `--maxtotal` un subagente denegado o no iniciado, pueden correr el gate mientras trabaja un subagente en segundo plano y leen mal `--gate` con comillas tipográficas. `claude plugin marketplace add SOCRAMbt/AI-OFFICE` instala desde este repositorio; `ai-office install --platform claude-code` instala la copia de npm 5.3.0. En 5.3.0, `--target <dir>` de OpenCode escribe en `<dir>/.config/opencode/`.
+> **Estado:** la oficina en Claude Code se probó de punta a punta con modelos reales (2.1.358): dos agentes, dos cards, review independiente y gate. En OpenCode (2.6.7) el plugin carga y lanza un subagente; falta ver un cierre completo de card con un modelo real. Codex y Antigravity están en beta.
 
 <div align="center">
 
@@ -45,6 +43,8 @@ Abre una sesión nueva y escribe `/ai-office:run arregla el test que falla`.
 | "No termines con tests rotos" | El modelo puede olvidarla | Un hook ejecuta el test y bloquea el cierre |
 | "Usa máximo 2 agentes" | Es una sugerencia | El tercero se deniega |
 | "Muéstrame que funciona" | Un párrafo que dice que sí | `gate.log` con código de salida |
+| "No salgas de tus archivos" | Un pedido | La escritura fuera de la card se rechaza |
+| "Que alguien lo revise" | El autor dice que se ve bien | Solo un reviewer aparte puede registrar el veredicto |
 | Cuando no se logra | Puede decir "listo" igual | La corrida dice **NOT VERIFIED** |
 
 ## Elige tu host
@@ -55,7 +55,7 @@ Abre una sesión nueva y escribe `/ai-office:run arregla el test que falla`.
 |:---|:---:|:---:|:---:|:---:|
 | Se niega a dar por hecho lo no verificado | ✅ al terminar | ✅ al cerrar la card | ➖ | ➖ |
 | Limita agentes en paralelo | ✅ | ✅ | ➖ | ➖ |
-| Cards, roles y bus de mensajes | ➖ | ✅ | ➖ | ➖ |
+| Cards, roles y bus de mensajes | ✅ | ✅ | ➖ | ➖ |
 | Evidencia guardada en disco | ✅ | ✅ | ➖ | ➖ |
 | Verificado en una sesión real | ✅ | ➖ carga y lanza subagente | ❌ | ❌ |
 
@@ -94,6 +94,16 @@ Sin `--gate`, tu `package.json` necesita un script `test`; si no, la corrida ter
 - Tras 3 gates fallidos Claude queda libre y la corrida se informa como **NOT VERIFIED**.
 - Evidencia: `.oficina/artifacts/cc-<sesión>/gate.log`.
 - El gate ejecuta tu comando en tu shell. Úsalo solo en proyectos de confianza.
+
+**La oficina.** `/ai-office:run` divide la tarea en cards, sienta un subagente por card y los lleva hasta done. `/ai-office:mesa` muestra la mesa.
+
+| Lo que imponen los hooks | Cómo |
+|:---|:---|
+| Identidad | Cada agente se conoce por el `agent_id` de Claude Code, no por lo que dice ser |
+| Scope | Un worker solo escribe dentro de su card. Los comandos de shell además se verifican después |
+| Bus de mensajes | Los mensajes nuevos se le empujan al destinatario; nadie se va con un pedido sin responder |
+| Review | Un subagente reviewer aparte registra el veredicto; ni el autor ni el coordinador pueden |
+| Done | Evidencia por criterio, aprobación y gates, en ese orden |
 
 **Desinstalar**: `claude plugin uninstall ai-office@ai-office`
 
@@ -246,7 +256,7 @@ El catálogo de agentes que se cuenta abajo no viene incluido. Se lee de un chec
 <!-- BEGIN GENERATED: facts -->
 | | |
 |---|---|
-| **Paquete** | `ai-office` v5.3.0 |
+| **Paquete** | `ai-office` v5.4.0 |
 | **Tools** | 18 |
 | **Hooks** | 7 |
 | **API de plugin** | `@opencode/plugin@2.3.2` |

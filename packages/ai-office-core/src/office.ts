@@ -111,6 +111,8 @@ export interface OfficeOptions {
    * model management, and filesystem operations.
    */
   host?: HostAdapter
+  /** Dónde materializar agentes. Default `.opencode/agents`. */
+  agentsDir?: string
   /**
    * @deprecated Use `host` instead. Legacy spawner function for backward compatibility.
    */
@@ -143,6 +145,8 @@ export interface OfficeOptions {
 }
 
 export class Office {
+  /** Carpeta (relativa al proyecto) donde se materializan los agentes. */
+  readonly agentsDir: string
   readonly paths: ResolvedPaths
   readonly limits: Limits
   readonly bus: Bus
@@ -172,6 +176,7 @@ export class Office {
   constructor(private readonly options: OfficeOptions) {
     this.limits = options.limits ?? DEFAULT_LIMITS
     this.host = options.host
+    this.agentsDir = options.agentsDir ?? path.join(".opencode", "agents")
     // `resolvePaths` es async; se resuelve en `init()`.
     this.paths = {
       projectRoot: path.resolve(options.cwd),
@@ -410,7 +415,7 @@ export class Office {
       }
     }
     // Cargar agentes dinámicos creados por la factory
-    const dynamicAgents = await loadDynamicAgents(this.paths.projectRoot)
+    const dynamicAgents = await loadDynamicAgents(this.paths.projectRoot, this.agentsDir)
     this.catalogCache = [...baseCatalog, ...dynamicAgents]
     return this.catalogCache
   }

@@ -487,7 +487,8 @@ function generateAgentBody(
  */
 export async function createPersistentAgent(
   projectRoot: string,
-  input: FactoryInput
+  input: FactoryInput,
+  dir = path.join(".opencode", "agents"),
 ): Promise<{ slug: string; filePath: string }> {
   const displayName = input.displayName ?? titleize(input.role)
   const capabilities = input.capabilities.length > 0
@@ -498,7 +499,7 @@ export async function createPersistentAgent(
   const failureModes = input.failureModes ?? defaultFailureModes(input.role)
 
   const slug = agentSlugFromRole(input.role)
-  const agentsDir = path.join(projectRoot, ".opencode", "agents")
+  const agentsDir = path.join(projectRoot, dir)
   await ensureDir(agentsDir)
 
   const filePath = path.join(agentsDir, `${slug}.md`)

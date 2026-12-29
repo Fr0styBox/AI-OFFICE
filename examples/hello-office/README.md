@@ -40,7 +40,7 @@ Tiene que terminar con `pass 4` y `fail 0`.
 
 Claude no puede terminar mientras `npm test` falle. La salida del gate queda en `.oficina/artifacts/cc-<sesión>/gate.log`. Tras 3 gates fallidos la corrida se informa como **NOT VERIFIED**.
 
-**3b. Con OpenCode** (el plugin carga y lanza un subagente; falta verificar el cierre completo de una card. Con npm 5.3.0 no funciona, mira las notas del README principal):
+**3b. Con OpenCode** (el plugin carga y lanza un subagente; falta verificar el cierre completo de una card):
 
 ```text
 Usa las tools de oficina para planificar y ejecutar: agregar el comando `done <id>` y la opción `list --pending`, con tests en todo.test.js. Limítalo a 2 agentes en paralelo.

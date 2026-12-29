@@ -6,8 +6,6 @@ OpenCode plugin adapter for [AI-OFFICE](https://github.com/SOCRAMbt/AI-OFFICE#re
 
 The current source loads in OpenCode 2.6.7 and spawns subagents there. A full card closed with a real model has not been observed; that flow is covered by a test with a fake host context.
 
-**Published 5.3.0 never spawns subagents in OpenCode.** The fix is listed under Unreleased in the [CHANGELOG](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/packages/ai-office-host-opencode/CHANGELOG.md).
-
 ## Install
 
 ```bash

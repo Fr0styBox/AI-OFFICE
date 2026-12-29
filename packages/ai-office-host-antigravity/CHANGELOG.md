@@ -1,8 +1,6 @@
 # ai-office-host-antigravity
 
-## Unreleased
-
-Not published to npm yet: 5.3.0 does not contain these changes.
+## 5.4.0 - 2026-12-29
 
 ### Fixed
 - Wrong `agy` headless arguments, and failed runs reported as successful.

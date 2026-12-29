@@ -1,8 +1,6 @@
 # ai-office-host-codex
 
-## Unreleased
-
-Not published to npm yet: 5.3.0 does not contain these changes.
+## 5.4.0 - 2026-12-29
 
 ### Fixed
 - The adapter forced a model that no longer works; it now passes `--model` only when you set one.

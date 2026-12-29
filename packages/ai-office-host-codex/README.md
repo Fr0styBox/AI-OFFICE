@@ -5,8 +5,6 @@ Codex adapter for AI-OFFICE (Host Adapter Pattern).
 > **Not verified against a real Codex CLI.** The behaviour follows the official
 > docs and is tested with a fake `codex` executable. Please report mismatches.
 
-**Published 5.3.0 is broken for Codex** (dead default model and wrong CLI flags). The fixes are in the source but not yet released.
-
 ## Install
 ```bash
 npx ai-office-cli install --platform=codex

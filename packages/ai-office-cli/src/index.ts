@@ -498,7 +498,7 @@ async function installClaudeCodePlugin(projectDir: string | undefined): Promise<
   const root = path.join(projectDir ?? homedir(), '.claude', 'plugins', 'ai-office-marketplace');
   const dest = path.join(root, 'ai-office');
 
-  for (const item of ['.claude-plugin', 'skills', 'agents', 'commands', 'hooks']) {
+  for (const item of ['.claude-plugin', 'skills', 'agents', 'commands', 'hooks', 'mcp']) {
     await fs.cp(path.join(pluginRoot, item), path.join(dest, item), { recursive: true });
   }
 

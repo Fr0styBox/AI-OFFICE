@@ -1,8 +1,6 @@
 # ai-office-core
 
-## Unreleased
-
-Not published to npm yet: 5.3.0 does not contain these changes.
+## 5.4.0 - 2026-12-29
 
 ### Changed
 - A card reaches `done` only from `review`, with an approved review of the current submission (`oficina_review`) and evidence for every acceptance criterion (`oficina_evidence`).

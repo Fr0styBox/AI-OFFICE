@@ -287,6 +287,7 @@ export async function materializeAgent(
   ficha: Ficha,
   briefing: Briefing,
   factoryMeta?: { createdForTask?: string; stackTags?: string[] },
+  agentsDir = path.join(".opencode", "agents"),
 ): Promise<string> {
   // Si projectRoot ya es un proyecto (tiene package.json o .git), ESCRIBIR AHÍ.
   // Solo subir a un git root ANCESTOR cuando projectRoot es un subdirectorio
@@ -298,7 +299,7 @@ export async function materializeAgent(
     ? resolvedRoot
     : (await findGitRoot(resolvedRoot)) ?? resolvedRoot
 
-  const dir = path.join(targetRoot, ".opencode", "agents")
+  const dir = path.join(targetRoot, agentsDir)
   await ensureDir(dir)
 
   const name = agentNameFor(ficha.role)
@@ -555,7 +556,7 @@ async function instantiateFactory(
       "Se escribio fuera del scope de la card",
       "La evidencia no demuestra los criterios de aceptacion",
     ],
-  })
+  }, office.agentsDir)
 
   // Añadir al catálogo dinámico para que futuras cards lo matchen
   const dynamicAgent: CatalogAgent = {
@@ -564,7 +565,7 @@ async function instantiateFactory(
     description: `Especialista fabricado para ${capabilities.join(", ")}`,
     vibe: `Rol fabricado para esta corrida: ${capabilities.slice(0, 3).join(", ")}.`,
     division: "factory",
-    path: `.opencode/agents/${persistent.slug}.md`,
+    path: path.join(office.agentsDir, `${persistent.slug}.md`),
     capabilities,
     missions: [`Entregar ${card.title} cumpliendo exactamente: ${card.acceptance.join("; ")}.`],
     deliverables: ["handoff.md", "evidence.md"],
@@ -606,7 +607,7 @@ async function instantiateFactory(
   const agentFile = await materializeAgent(options.projectRoot, ficha, briefing, {
     createdForTask: card.title,
     stackTags: card.requiredCapabilities,
-  })
+  }, office.agentsDir)
   const prompt = buildAgentPrompt(ficha, briefing, false, memory, traits)
 
   roster.agents[ficha.id] = {
@@ -714,7 +715,7 @@ async function instantiate(
   const stackTags = await auditRepo(options.projectRoot)
   const traitIds = selectTraitsForCard(stackTags, card.requiredCapabilities)
   const traits = await loadTraits(options.projectRoot, traitIds)
-  const agentFile = await materializeAgent(options.projectRoot, ficha, briefing)
+  const agentFile = await materializeAgent(options.projectRoot, ficha, briefing, undefined, office.agentsDir)
   const prompt = buildAgentPrompt(ficha, briefing, isPeer, memory, traits)
 
   roster.agents[ficha.id] = {
@@ -812,7 +813,7 @@ export async function reviveOwner(
   const agentFile = await materializeAgent(options.projectRoot, ficha, briefing, {
     createdForTask: card.title,
     stackTags: card.requiredCapabilities,
-  })
+  }, office.agentsDir)
   const prompt = buildAgentPrompt(ficha, briefing, false, memory, traits)
 
   // La entrada se refresca: sigue el agente, cambia la card que lleva.

@@ -1,7 +1,7 @@
 {
   "name": "ai-office-host-claudecode",
-  "version": "5.3.0",
-  "description": "AI-OFFICE plugin for Claude Code: subagent limits and a test gate enforced by hooks",
+  "version": "5.4.0",
+  "description": "AI-OFFICE plugin for Claude Code: task cards, agents, message bus, independent review, subagent limits and a test gate",
   "type": "module",
   "main": "./dist/ClaudeCodeAdapter.js",
   "files": [
@@ -12,7 +12,8 @@
     "skills",
     "agents",
     "commands",
-    "hooks"
+    "hooks",
+    "mcp"
   ],
   "types": "./dist/ClaudeCodeAdapter.d.ts",
   "exports": {
@@ -22,17 +23,19 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle.mjs",
     "dev": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "ai-office-core": "^5.3.0"
+    "ai-office-core": "^5.4.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5"
   },

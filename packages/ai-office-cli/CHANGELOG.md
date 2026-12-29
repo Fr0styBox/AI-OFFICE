@@ -1,8 +1,6 @@
 # ai-office-cli
 
-## Unreleased
-
-Not published to npm yet: 5.3.0 does not contain these changes.
+## 5.4.0 - 2026-12-29
 
 ### Changed
 - `install` prints the remaining manual steps for every host.

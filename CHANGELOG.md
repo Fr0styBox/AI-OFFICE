@@ -1,7 +1,8 @@
 
-## [Unreleased]
+## [5.4.0] - 2026-12-29
 
-Not published to npm. The 5.3.0 packages still have the bugs listed under Fixed.
+### Added
+- Claude Code gets the whole office: task cards, agents, message bus, desk, evidence, independent review and gates, enforced by hooks. See the [plugin changelog](packages/ai-office-host-claudecode/CHANGELOG.md).
 
 ### Changed
 - A card reaches done only after `oficina_submit`, an approved `oficina_review` and `oficina_gate`, with evidence per acceptance criterion (`oficina_evidence`). `oficina_review` and `oficina_gate` reject a card that is not in review. A new delivery needs a new review.

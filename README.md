@@ -24,9 +24,7 @@ Open a new session and type `/ai-office:run fix the failing test`.
 
 <p align="center"><img src="docs/assets/demo.gif" width="900" alt="A real session: the gate fails, Claude fixes the bug, the gate passes"><br><sub>A real Claude Code session, replayed and abridged.</sub></p>
 
-> **Status:** Claude Code was verified in a live session (2.1.358); later fixes have automated checks only. In OpenCode (2.6.7) the plugin loads and spawns a subagent; a full card close with a real model is not verified yet. Codex and Antigravity are beta.
-
-> **npm 5.3.0 is behind this repository.** This README describes `main`. In the published 5.3.0 packages, a run with a bound worker cannot close, a card can reach done without review, OpenCode never spawns subagents, `ai-office run` fails on every host, the Codex and Antigravity adapters are broken, and the Codex installer can overwrite an existing `marketplace.json` (back it up first). The fixes are not released yet; see the [changelog](CHANGELOG.md#unreleased). In 5.3.0 the Claude Code hooks also count a denied or unstarted subagent against `--maxtotal`, can run the gate while a background subagent works, and misread `--gate` in smart quotes. `claude plugin marketplace add SOCRAMbt/AI-OFFICE` installs from this repository; `ai-office install --platform claude-code` installs the npm 5.3.0 copy. In 5.3.0, OpenCode `--target <dir>` writes to `<dir>/.config/opencode/`.
+> **Status:** the Claude Code office was run end to end with real models (2.1.358): two agents, two cards, independent review, gate. In OpenCode (2.6.7) the plugin loads and spawns a subagent; a full card close with a real model is not verified yet. Codex and Antigravity are beta.
 
 <div align="center">
 
@@ -44,6 +42,8 @@ Open a new session and type `/ai-office:run fix the failing test`.
 |:---|:---|:---|
 | "Don't finish with failing tests" | The model can forget it | A hook runs the test and blocks the finish |
 | "Use at most 2 agents" | A suggestion | The third one is denied |
+| "Stay in your files" | A request | The write outside the card is rejected |
+| "Have someone review it" | The author says it looks fine | Only a separate reviewer can record the verdict |
 | "Show me it works" | A paragraph saying it does | `gate.log` with the exit code |
 | When it cannot be done | It may still say "done" | The run says **NOT VERIFIED** |
 
@@ -55,7 +55,7 @@ Open a new session and type `/ai-office:run fix the failing test`.
 |:---|:---:|:---:|:---:|:---:|
 | Refuses to call unverified work done | ✅ finish | ✅ card close | ➖ | ➖ |
 | Limits parallel agents | ✅ | ✅ | ➖ | ➖ |
-| Task cards, roles, message bus | ➖ | ✅ | ➖ | ➖ |
+| Task cards, roles, message bus | ✅ | ✅ | ➖ | ➖ |
 | Evidence saved on disk | ✅ | ✅ | ➖ | ➖ |
 | Verified in a live session | ✅ | ➖ loads and spawns | ❌ | ❌ |
 
@@ -89,6 +89,16 @@ Without `--gate`, your `package.json` needs a `test` script, or the run ends **N
 ```text
 /ai-office:run --maxagents 1 --maxtotal 3 --gate "pytest -q" fix the failing checkout test
 ```
+
+**The office.** `/ai-office:run` plans the task into cards, seats one subagent per card and drives them to done. `/ai-office:mesa` shows the desk.
+
+| Hooks enforce | How |
+|:---|:---|
+| Identity | Each agent is known by Claude Code's `agent_id`, not by what it claims |
+| Scope | A worker writes only inside its card. Shell commands are also checked after they run |
+| Message bus | New messages are pushed to their recipient; nobody leaves with a request unanswered |
+| Review | A separate reviewer subagent records the verdict; the author and the coordinator cannot |
+| Done | Evidence per criterion, approval and gates, in that order |
 
 - Nothing is enforced until you type `/ai-office:run`.
 - After 3 failed gates Claude is released and the run is reported as **NOT VERIFIED**.
@@ -246,7 +256,7 @@ The agent catalog counted below is not bundled. It is read from a separate `agen
 <!-- BEGIN GENERATED: facts -->
 | | |
 |---|---|
-| **Package** | `ai-office` v5.3.0 |
+| **Package** | `ai-office` v5.4.0 |
 | **Tools** | 18 |
 | **Hooks** | 7 |
 | **Plugin API** | `@opencode/plugin@2.3.2` |

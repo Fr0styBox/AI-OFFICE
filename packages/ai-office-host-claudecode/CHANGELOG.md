@@ -1,8 +1,6 @@
 # ai-office-host-claudecode
 
-## Unreleased
-
-Not published to npm yet: 5.3.0 does not contain these changes.
+## 5.4.0 - 2026-12-29
 
 ### Fixed
 - `--gate` accepts smart quotes and escaped quotes, and reports a gate it cannot read.

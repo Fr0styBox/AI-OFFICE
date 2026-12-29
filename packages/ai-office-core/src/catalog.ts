@@ -397,8 +397,8 @@ export async function scanCatalog(options: CatalogScanOptions): Promise<CatalogA
  * completa de 10 secciones de Agency-Agents. Se parsean igual que los del
  * catálogo principal para que el matching funcione.
  */
-export async function loadDynamicAgents(projectRoot: string): Promise<CatalogAgent[]> {
-  const agentsDir = path.join(projectRoot, ".opencode", "agents")
+export async function loadDynamicAgents(projectRoot: string, dir = path.join(".opencode", "agents")): Promise<CatalogAgent[]> {
+  const agentsDir = path.join(projectRoot, dir)
   const out: CatalogAgent[] = []
 
   try {
@@ -436,7 +436,7 @@ export async function loadDynamicAgents(projectRoot: string): Promise<CatalogAge
         description,
         vibe: data.vibe ?? "",
         division: "factory",
-        path: path.join(".opencode", "agents", file),
+        path: path.join(dir, file),
         capabilities,
         missions,
         deliverables,
