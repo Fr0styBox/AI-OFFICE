@@ -43851,7 +43851,8 @@ async function join(office, ccAgentId, ticketId) {
       cardId: ticket.cardId,
       kind: ticket.kind,
       blocks: 0,
-      notified: existing?.notified ?? []
+      notified: existing?.notified ?? [],
+      assisted: existing?.assisted ?? []
     };
     registry2.members[ccAgentId] = joined;
     return joined;

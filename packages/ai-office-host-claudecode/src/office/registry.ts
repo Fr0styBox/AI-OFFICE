@@ -35,6 +35,8 @@ export interface Member {
   blocks: number;
   /** Bus message ids already pushed into its context. */
   notified: string[];
+  /** Teammate cards this member was already sent to help with. */
+  assisted?: string[];
 }
 
 export interface Registry {
@@ -139,6 +141,7 @@ export async function join(office: Office, ccAgentId: string, ticketId: string):
       kind: ticket.kind,
       blocks: 0,
       notified: existing?.notified ?? [],
+      assisted: existing?.assisted ?? [],
     };
     registry.members[ccAgentId] = joined;
     return joined;

@@ -25578,6 +25578,45 @@ function boardSignature(state) {
   return createHash3("sha1").update(cards.join("|")).digest("hex");
 }
 
+// src/office/assist.ts
+var BEING_WORKED = /* @__PURE__ */ new Set(["todo", "in_progress", "rework"]);
+function waitingForSeat(state) {
+  const seated = Object.values(state.sessions);
+  return state.order.map((id) => state.cards[id]).filter((card) => {
+    if (!card) return false;
+    if (card.state === "review") return !card.approval && !seated.some((s) => s.cardId === card.id);
+    return card.state === "rework" && !seated.some((s) => s.agentId === card.owner);
+  }).length;
+}
+async function pickAssist(office, state, registry2, member) {
+  if (member.kind !== "work" || state.halt) return void 0;
+  const sessions = Object.values(state.sessions);
+  const free = (state.maxParallelAgents ?? sessions.length) - sessions.length;
+  if (waitingForSeat(state) > free) return void 0;
+  const seated = new Set(
+    Object.values(registry2.members).filter((m) => m.kind === "work" && sessions.some((s) => s.agentId === m.agentId)).map((m) => m.agentId)
+  );
+  const candidates = [];
+  for (const id of state.order) {
+    const card = state.cards[id];
+    if (!card?.owner || card.owner === member.agentId || !BEING_WORKED.has(card.state)) continue;
+    if (!seated.has(card.owner) || member.assisted?.includes(card.id)) continue;
+    const graph = await office.evidence.graph(card);
+    candidates.push({ card, owner: card.owner, missing: graph.missingMandatory.length });
+  }
+  return candidates.sort((a, b) => b.missing - a.missing)[0];
+}
+async function sendToAssist(office, member, target) {
+  await office.bus.send(CHANNELS.peer, {
+    from: member.agentId,
+    to: [target.owner],
+    kind: "HELP_ACCEPT",
+    subject: target.card.id,
+    body: { offer: `I finished my card and I am now helping you with ${target.card.id}.` }
+  });
+  return `AI-OFFICE: your card is delivered, but the team is not done. Help ${target.owner} with card ${target.card.id} "${target.card.title}" (${target.missing} criteria still without evidence: ${target.card.acceptance.join("; ")}). Read what it needs, do the research or verification that saves them time, and send your findings with oficina_bus action=send to ["${target.owner}"] subject="${target.card.id}". Their files stay theirs: you cannot edit them.`;
+}
+
 // src/office/tools.ts
 var CALLER_KEY = "__caller";
 var joinArgs = external_exports.object({
@@ -25651,10 +25690,10 @@ async function brief(office, input2) {
     }
   });
 }
-async function seatOf(office, ccAgentId) {
+async function seatOf(office, ccAgentId, bind = true) {
   const member = (await readRegistry(office)).members[ccAgentId];
   if (!member) return void 0;
-  const state = await ensureBound(office, ccAgentId, member);
+  const state = bind ? await ensureBound(office, ccAgentId, member) : await office.loadState();
   const cardId = state.sessions[sessionKey(ccAgentId)]?.cardId ?? member.cardId;
   return { member, card: cardId ? state.cards[cardId] : void 0, state };
 }
@@ -25737,7 +25776,7 @@ async function unread(office, agentId) {
 async function deliver(office, input2) {
   if (OFFICE_TOOL.test(input2.tool_name ?? "")) return {};
   const registry2 = await readRegistry(office);
-  const seat = input2.agent_id ? await seatOf(office, input2.agent_id) : void 0;
+  const seat = input2.agent_id ? await seatOf(office, input2.agent_id, false) : void 0;
   if (input2.agent_id && !seat) return {};
   if (!input2.agent_id && registry2.coordinator !== input2.session_id) return {};
   const lines = [];
@@ -25790,6 +25829,16 @@ async function memberStop(office, input2) {
       if (member) member.blocks += 1;
     });
     return { decision: "block", reason: `AI-OFFICE: you are not done. ${reasons.join(". ")}.` };
+  }
+  if (reasons.length === 0) {
+    const target = await pickAssist(office, seat.state, await readRegistry(office), seat.member);
+    if (target) {
+      await updateRegistry(office, (r) => {
+        const member = r.members[input2.agent_id];
+        if (member) (member.assisted ??= []).push(target.card.id);
+      });
+      return { decision: "block", reason: await sendToAssist(office, seat.member, target) };
+    }
   }
   await office.runUnderLock(async (state) => {
     office.endSession(state, sessionKey(input2.agent_id));

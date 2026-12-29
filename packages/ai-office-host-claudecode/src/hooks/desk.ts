@@ -34,6 +34,7 @@ import {
   type Member,
   type Registry,
 } from '../office/registry.js';
+import { pickAssist, sendToAssist } from '../office/assist.js';
 import { CALLER_KEY } from '../office/tools.js';
 
 export interface HookInput {
@@ -128,10 +129,12 @@ interface Seat {
   state: OfficeState;
 }
 
-async function seatOf(office: Office, ccAgentId: string): Promise<Seat | undefined> {
+async function seatOf(office: Office, ccAgentId: string, bind = true): Promise<Seat | undefined> {
   const member = (await readRegistry(office)).members[ccAgentId];
   if (!member) return undefined;
-  const state = await ensureBound(office, ccAgentId, member);
+  // Only an agent that is about to act takes a seat again. A late PostToolUse of a
+  // finished agent must not, or its slot stays taken for good.
+  const state = bind ? await ensureBound(office, ccAgentId, member) : await office.loadState();
   const cardId = state.sessions[sessionKey(ccAgentId)]?.cardId ?? member.cardId;
   return { member, card: cardId ? state.cards[cardId] : undefined, state };
 }
@@ -238,7 +241,7 @@ async function unread(office: Office, agentId: string) {
 async function deliver(office: Office, input: HookInput): Promise<HookOutput> {
   if (OFFICE_TOOL.test(input.tool_name ?? '')) return {};
   const registry = await readRegistry(office);
-  const seat = input.agent_id ? await seatOf(office, input.agent_id) : undefined;
+  const seat = input.agent_id ? await seatOf(office, input.agent_id, false) : undefined;
   if (input.agent_id && !seat) return {};
   if (!input.agent_id && registry.coordinator !== input.session_id) return {};
 
@@ -298,6 +301,16 @@ async function memberStop(office: Office, input: HookInput): Promise<HookOutput>
       if (member) member.blocks += 1;
     });
     return { decision: 'block', reason: `AI-OFFICE: you are not done. ${reasons.join('. ')}.` };
+  }
+  if (reasons.length === 0) {
+    const target = await pickAssist(office, seat.state, await readRegistry(office), seat.member);
+    if (target) {
+      await updateRegistry(office, (r) => {
+        const member = r.members[input.agent_id!];
+        if (member) (member.assisted ??= []).push(target.card.id);
+      });
+      return { decision: 'block', reason: await sendToAssist(office, seat.member, target) };
+    }
   }
   // Free the slot. The identity stays, so SendMessage can resume this agent.
   await office.runUnderLock(async (state) => {

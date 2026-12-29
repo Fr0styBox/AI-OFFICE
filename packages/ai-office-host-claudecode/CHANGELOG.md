@@ -1,5 +1,13 @@
 # ai-office-host-claudecode
 
+## 5.4.1 - 2026-12-29
+
+### Added
+- Team rule: a worker that delivered its card does not leave while a teammate is working. The `SubagentStop` hook sends it to the card with the most acceptance criteria still without evidence, and tells that owner over the bus. It leaves when a queued card needs its slot.
+
+### Fixed
+- A late `PostToolUse` from a finished subagent no longer takes its parallel slot back.
+
 ## 5.4.0 - 2026-12-29
 
 ### Fixed
