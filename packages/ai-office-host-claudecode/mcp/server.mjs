@@ -44099,7 +44099,7 @@ Independent reviewers: ${reviewers.join(", ") || "none"}` + await launchList(off
 
 // src/mcp/server.ts
 var projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-var server = new Server({ name: "ai-office", version: "5.4.0" }, { capabilities: { tools: {} } });
+var server = new Server({ name: "ai-office", version: "5.4.1" }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(projectDir) }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {

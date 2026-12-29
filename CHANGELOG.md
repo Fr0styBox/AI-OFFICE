@@ -1,4 +1,12 @@
 
+## [5.4.1] - 2026-12-29
+
+### Added
+- Claude Code: a worker that delivered its card helps the teammate with the most left before leaving.
+
+### Fixed
+- Claude Code: a late event from a finished subagent no longer keeps its parallel slot.
+
 ## [5.4.0] - 2026-12-29
 
 ### Added
