@@ -140,7 +140,8 @@ describe('C04 the bus is pushed', () => {
     await submit(a)
     await notice(b, a)
     await idle(a.session)
-    expect(to(a.session).join('\n')).toContain('new message(s)')
+    // The event is handled in the background; a slow runner needs more than `settle`.
+    await vi.waitFor(() => expect(to(a.session).join('\n')).toContain('new message(s)'), { timeout: 20_000 })
   })
 
   it('an unanswered directed request keeps a delivered worker at the desk', async () => {
