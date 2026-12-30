@@ -9,7 +9,7 @@
  *      fugas de `workspace:*` ni versiones desalineadas).
  *   3. Corre el bin instalado: `ai-office --version`.
  *   4. Corre `ai-office install --platform antigravity --target <consumerDir>`.
- *   5. Verifica que los scripts del plugin (scripts/*.mjs), plugin.json y los
+ *   5. Verifica que los programas del plugin (hooks/desk.mjs, mcp/server.mjs), plugin.json y los
  *      componentes (skills/rules/agents/hooks.json) existan en el destino.
  *
  * Uso:
@@ -39,9 +39,9 @@ const PUBLIC_PACKAGES = [
 ]
 
 const PLATFORM = 'antigravity'
-const PLUGIN_ITEMS = ['plugin.json', 'skills', 'rules', 'agents', 'hooks.json', 'scripts']
+const PLUGIN_ITEMS = ['plugin.json', 'skills', 'rules', 'agents', 'hooks.json', 'mcp_config.json']
 // Scripts que DEBEN existir tras el install de consumidor (lo que engancha el host).
-const REQUIRED_PLUGIN_SCRIPTS = ['scripts/verify.mjs', 'scripts/session_start.mjs']
+const REQUIRED_PLUGIN_SCRIPTS = ['hooks/desk.mjs', 'mcp/server.mjs']
 
 const args = new Set(process.argv.slice(2))
 const KEEP = args.has('--keep')
