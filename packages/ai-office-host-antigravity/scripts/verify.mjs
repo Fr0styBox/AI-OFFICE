@@ -19,7 +19,7 @@
 // Loop guards: never continue after a user cancel or an error, when the run is
 // halted/paused/blocked, or after repeated continuations.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -43,7 +43,13 @@ function findOfficeRoot(start) {
 }
 
 function comparable(dir) {
-  const resolved = path.resolve(dir);
+  // HOME and cwd can name the same folder through a symlink (macOS /var).
+  let resolved = path.resolve(dir);
+  try {
+    resolved = realpathSync.native(resolved);
+  } catch {
+    // A folder that does not exist keeps its textual form.
+  }
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
