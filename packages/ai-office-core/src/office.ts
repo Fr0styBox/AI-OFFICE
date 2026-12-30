@@ -798,13 +798,14 @@ export class Office {
       id?: string
       title: string
       type: CardType
+      role?: string
       requiredCapabilities?: string[]
       scope?: { mayTouch?: string[]; forbidden?: string[] }
       acceptance: string[]
       gate: string
       dependsOn?: string[]
     }>,
-    options?: { mode?: "full" | "lite" | "auto"; maxParallelAgents?: number; maxAgents?: number; objective?: string },
+    options?: { mode?: "full" | "lite" | "auto"; maxParallelAgents?: number; maxAgents?: number; objective?: string; root?: string },
   ): Promise<OfficeState> {
     return this.withRunLock(state, async (freshState) => {
       const assigned: Card[] = []
@@ -821,6 +822,7 @@ export class Office {
         if (active > 0) throw new ActiveWorkersError(active)
       }
       if (options?.objective) freshState.objective = options.objective
+      if (options?.root) freshState.gateRoot = options.root
 
       for (const [index, raw] of cards.entries()) {
         const id = raw.id ?? `T-${String(index).padStart(2, "0")}`
@@ -828,6 +830,7 @@ export class Office {
           id,
           title: raw.title,
           type: raw.type,
+          ...(raw.role ? { role: roleSlug(raw.role) } : {}),
           state: "todo",
           owner: null,
           reviewer: null,
@@ -993,6 +996,7 @@ export class Office {
       coordinator,
       decisions: takeovers,
       reservationLedger: undefined,
+      gateRoot: undefined,
       reservations: undefined,
       tickets: undefined,
     })
@@ -1115,6 +1119,8 @@ export class Office {
       agentId,
       cardId,
       released: undefined,
+      // Otra card es otra entrega.
+      ...(existing && existing.cardId !== cardId ? { assistOrdered: undefined } : {}),
       updatedAt: nowIso(this.options.clock),
       autoResumes: existing?.autoResumes ?? 0,
     }
@@ -1253,6 +1259,29 @@ export class Office {
    */
   endSession(state: OfficeState, sessionId: string): void {
     delete state.sessions[sessionId]
+  }
+
+  /**
+   * Retira el asiento de una sesión que terminó. Un worker que entregó conserva
+   * identidad, bus y mesa como ayudante (C13): sin cupo y sin escritura.
+   * Cualquier otro asiento se borra.
+   */
+  retireSeat(state: OfficeState, sessionId: string): Promise<void> {
+    const seat = state.sessions[sessionId]
+    if (!seat) return Promise.resolve()
+    const cardState = seat.cardId ? state.cards[seat.cardId]?.state : undefined
+    const delivered = (seat.kind ?? "work") === "work" && (cardState === "review" || cardState === "done")
+    if (delivered) {
+      state.sessions[sessionId] = { ...seat, kind: "help", released: true, updatedAt: nowIso(this.options.clock) }
+    } else {
+      this.endSession(state, sessionId)
+    }
+    if ((seat.kind ?? "work") !== "work" || !seat.cardId) return Promise.resolve()
+    // El asiento ya cambió arriba: quien no espera la promesa solo pierde el aviso.
+    return this.leases.release(seat.cardId, seat.agentId).then(
+      () => undefined,
+      (error: unknown) => log.warn("no se pudo liberar el lease", { card: seat.cardId, error: String(error) }),
+    )
   }
 
   /** Card en curso de una sesión. */
@@ -1406,6 +1435,13 @@ export class Office {
       if (card.state !== "todo" && card.state !== "rework" && card.state !== "in_progress") {
         Object.assign(state, freshState)
         return { ok: false, reason: `la card ${cardId} está en estado ${card.state}, no se puede reclamar` }
+      }
+
+      // C05: un dependiente no se empieza antes (lo ya empezado se puede retomar).
+      const pending = card.state === "in_progress" ? [] : pendingDependencies(freshState, card)
+      if (pending.length > 0) {
+        Object.assign(state, freshState)
+        return { ok: false, reason: `la card ${cardId} tiene dependencias sin terminar: ${pending.join(", ")}` }
       }
 
       // El lease se verifica: un doble claim es el diagnóstico más específico
@@ -1577,6 +1613,7 @@ export class Office {
       const dir = cardDir(this.paths, cardId)
       await ensureDir(dir)
       await writeAtomic(path.join(dir, "review.md"), payload.review)
+      const owner = card.owner
 
       if (verdict === "approved") {
         recordApproval(card, payload.reason ?? "sin observaciones")
@@ -1588,6 +1625,23 @@ export class Office {
 
       delete card.approval
       recordRejection(card, payload.reason ?? "sin motivo declarado")
+      // M2: cada rechazo queda en disco y le llega a quien tiene que corregirlo.
+      const findings = path.join(dir, `findings-${card.rejections}.md`)
+      await writeAtomic(findings, `# ${payload.reason ?? "sin motivo declarado"}\n\n${payload.review}\n`)
+      if (owner) {
+        await this.bus.send(CHANNELS.peer, {
+          from: reviewerId,
+          to: [owner],
+          kind: "NOTICE",
+          subject: cardId,
+          body: {
+            rejected: true,
+            reason: payload.reason ?? "sin motivo declarado",
+            findings: payload.review,
+            file: path.relative(this.paths.projectRoot, findings).replace(/\\/g, "/"),
+          },
+        })
+      }
       // Circuit breaker primero: 3 fallos idénticos o 5 intentos totales hacen la
       // card terminal BLOCKED_ESCALATED — no otra vuelta de rework.
       const failure = recordFailure(card, payload.reason ?? "rechazado por el reviewer")
@@ -1696,7 +1750,12 @@ export class Office {
     if (!card) throw new Error(`no existe la card ${cardId}`)
 
     // Se detecta en cada corrida: la card pudo agregar scripts o tests.
-    const tooling = await detectTooling(this.paths.projectRoot)
+    const codeRoot = path.resolve(this.paths.projectRoot, state.gateRoot ?? ".")
+    // El diff es del repo entero; los scripts, del subproyecto.
+    const tooling = {
+      ...(await detectTooling(codeRoot)),
+      hasGit: (await detectTooling(this.paths.projectRoot)).hasGit,
+    }
     const hasGlobal = card.scope.mayTouch.some((s) => s.trim() === "**")
     let scope = hasGlobal
       ? ["."]
@@ -1708,7 +1767,7 @@ export class Office {
     }
     const runner = this.options.runner
 
-    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope, card)
+    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope, card, codeRoot)
     // El guard anti-gate-verde-vacío vive en `runTechnicalGates` (fase test):
     // la oficina lo hereda por acá a propósito. No se reimplementa ni se
     // re-clasifica el resultado en este nivel, o habría dos verdades.
@@ -2062,6 +2121,16 @@ export class Office {
 }
 
 /** Card vacía para un agente recién desplegado, antes de que le asignen una. */
+/** Ids de `dependsOn` que todavía no están DONE. */
+export function pendingDependencies(state: OfficeState, card: Card): string[] {
+  return (card.dependsOn ?? []).filter((dep) => state.cards[dep]?.state !== "done")
+}
+
+/** "Multi-Agent Systems Architect" → "multi-agent-systems-architect". */
+function roleSlug(role: string): string {
+  return role.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+}
+
 function PLACEHOLDER_CARD(agentId: string): Card {
   return {
     id: "sin-card",

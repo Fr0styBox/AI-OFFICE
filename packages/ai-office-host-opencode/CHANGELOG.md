@@ -1,5 +1,10 @@
 # ai-office-host-opencode
 
+## 5.6.0 - 2026-12-30
+
+### Added
+- Idle continuation, help after finishing and bus delivery to idle seats. Not verified on a real host.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

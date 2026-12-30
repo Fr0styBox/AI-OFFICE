@@ -1,4 +1,16 @@
 
+## 5.6.0 - 2026-12-30
+
+### Added
+- Codex and Antigravity: office MCP server, hooks and agents over the shared desk rules.
+- OpenCode: idle continuation, help after finishing and bus delivery to idle seats.
+- `oficina_plan` accepts a role per card; a rejected card carries its findings back to the owner.
+
+### Fixed
+- A card with unfinished dependencies cannot be claimed, and a refused claim no longer consumes the ticket.
+- Claude Code: stricter read-only rule for MCP tools.
+- A second conversation can no longer take over an open run in Codex or Antigravity.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

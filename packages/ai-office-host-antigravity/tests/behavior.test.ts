@@ -1,15 +1,11 @@
-// Behaviour checks against a FAKE agy executable and fake Stop events.
+// Behaviour checks against a FAKE agy executable.
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
-import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { AntigravityAdapter } from '../src/AntigravityAdapter.js'
 
-const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const verifyScript = path.join(pkgDir, 'scripts', 'verify.mjs')
 const tmpDirs: string[] = []
 function tmp(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'agy fake '))
@@ -81,6 +77,31 @@ describe('agy invocation', () => {
     expect((await adapter.getSubagentResult(good.sessionId)).success).toBe(true)
   })
 
+  // Headless mode denies what needs approval and still exits 0 with SUCCESS (B4).
+  it.each([
+    'Permission denied for tool write_file',
+    'warning: run_command requires approval and was denied in headless mode',
+  ])('fails when stderr reports a denied permission: %s', async (warning) => {
+    process.env.FAKE_AGY_OUT = JSON.stringify({ status: 'SUCCESS', response: 'done' })
+    process.env.FAKE_AGY_ERR = warning
+    const result = await prompt()
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('denied')
+  })
+
+  it.each(['CANCELED', 'INTERRUPTED', 'INVALID', 'RUNNING'])('fails on status %s', async (status) => {
+    process.env.FAKE_AGY_OUT = JSON.stringify({ status })
+    expect((await prompt()).status).toBe('failed')
+  })
+
+  it('returns the final status of a subagent (B3)', async () => {
+    const config = { name: 'a', description: 'd', systemPrompt: 'sp', prompt: 'p', parentSessionId: 'x' }
+    process.env.FAKE_AGY_OUT = JSON.stringify({ status: 'SUCCESS', response: 'ok' })
+    expect((await adapter.spawnSubagent(config)).status).toBe('completed')
+    process.env.FAKE_AGY_OUT = JSON.stringify({ status: 'ERROR', error: 'boom' })
+    expect((await adapter.spawnSubagent(config)).status).toBe('failed')
+  })
+
   it('returns a failed result when the binary is missing', async () => {
     adapter = new AntigravityAdapter({ command: path.join(project, 'no-such-agy') })
     await adapter.initialize({ projectRoot: project })
@@ -94,69 +115,5 @@ describe('agy invocation', () => {
       expect((await adapter.checkScope(p, 'write')).allowed).toBe(false)
     }
     expect((await adapter.checkScope('C:\\repo\\.github\\ci.yml', 'write')).allowed).toBe(true)
-  })
-})
-
-describe('Stop hook with a real-shaped event', () => {
-  function office(state: unknown): string {
-    const dir = tmp()
-    mkdirSync(path.join(dir, '.oficina'))
-    writeFileSync(path.join(dir, '.oficina', 'state.json'), JSON.stringify(state))
-    return dir
-  }
-  /** The hook runs from the plugin root, never from the workspace. */
-  function stop(workspace: string, extra: Record<string, unknown> = {}) {
-    const event = { workspacePaths: [workspace], executionNum: 0, terminationReason: 'NO_TOOL_CALL', fullyIdle: true, ...extra }
-    const r = spawnSync(process.execPath, [verifyScript], { cwd: tmp(), input: JSON.stringify(event), encoding: 'utf-8' })
-    expect(r.status).toBe(0)
-    return JSON.parse(r.stdout)
-  }
-  const card = (state: string, result: string | null = null) => ({ cards: { 'T-01': { state, result } } })
-
-  it('finds the office of a monorepo through intermediate project markers', () => {
-    const root = office(card('in_progress'))
-    let dir = root
-    // Deeper than any fixed number of levels, with a package and a repository on the way.
-    for (const name of ['apps', 'web', 'src', 'features', 'cart', 'ui', 'list', 'row', 'cell', 'icon']) {
-      dir = path.join(dir, name)
-      mkdirSync(dir)
-      writeFileSync(path.join(dir, 'package.json'), '{}')
-      mkdirSync(path.join(dir, '.git'))
-    }
-    expect(stop(dir).decision).toBe('continue')
-  })
-
-  it('runs as installed: copied alone, with no node_modules', () => {
-    const script = path.join(tmp(), 'verify.mjs')
-    copyFileSync(verifyScript, script)
-    const event = { workspacePaths: [office(card('in_progress'))], executionNum: 0 }
-    const r = spawnSync(process.execPath, [script], { cwd: tmp(), input: JSON.stringify(event), encoding: 'utf-8' })
-    expect(r.status, r.stderr).toBe(0)
-    expect(JSON.parse(r.stdout).decision).toBe('continue')
-  })
-
-  it.each([
-    ['in_progress', null],
-    ['rework', 'RECHAZADO (1): tests fail'],
-    ['review', null],
-    ['review', 'RECHAZADO (1): old verdict'],
-  ])('continues on %s (result %s)', (state, result) => {
-    const out = stop(office(card(state, result)))
-    expect(out.decision).toBe('continue')
-    expect(out.reason).toContain('T-01')
-  })
-
-  it('allows an approved review and a done card', () => {
-    expect(stop(office(card('review', 'APROBADO: fine')))).toEqual({})
-    expect(stop(office(card('done', 'APROBADO: fine')))).toEqual({})
-  })
-
-  it('guards against loops', () => {
-    const root = office(card('in_progress'))
-    expect(stop(root, { executionNum: 3 })).toEqual({})
-    expect(stop(root, { executionNum: undefined, continuationActive: true })).toEqual({})
-    expect(stop(root, { terminationReason: 'USER_CANCELED' })).toEqual({})
-    expect(stop(root, { error: 'model error' })).toEqual({})
-    expect(stop(office({ status: 'paused', ...card('in_progress') }))).toEqual({})
   })
 })

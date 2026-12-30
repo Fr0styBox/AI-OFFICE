@@ -40,11 +40,12 @@ import {
   locateOffice,
   type GuardCall,
 } from 'ai-office-core';
-import type { OfficeFactory, Office, Card } from 'ai-office-core';
+import type { OfficeFactory, Office, Card, OfficeState } from 'ai-office-core';
 import { z } from 'zod';
 import { existsSync } from 'node:fs';
 import { CALL_DESCRIPTION, callArgs, callToDesk, type CallHost } from './deskTools.js';
-import { freeFinishedSeats, freeIdleSeat, SEAT_TOOLS } from './seats.js';
+import { freeFinishedSeats, SEAT_TOOLS } from './seats.js';
+import { announceMail, onSeatIdle, onSessionFailed } from './idle.js';
 
 // ============================================================================
 // Type Definitions for OpenCode Context
@@ -150,6 +151,8 @@ function toModelRef(model: ModelConfig | undefined): ModelRef | undefined {
 const READ_TOOLS = new Set(['read', 'glob', 'grep', 'list']);
 /** OpenCode tools that start an agent without going through the office. */
 const SPAWN_TOOLS = new Set(['subagent', 'task']);
+/** Card states that need nothing more from the coordinator. */
+const CLOSED_STATES = new Set(['done', 'escalated', 'blocked_escalated']);
 
 // ============================================================================
 // OpenCodeAdapter Implementation
@@ -189,8 +192,6 @@ export class OpenCodeAdapter implements HostAdapter {
   private pendingCalls = new Map<string, GuardCall>();
   private enforceScope = true;
   private maxAutoResumes = 25;
-  private resumes = new Map<string, number>();
-  private lastResume = new Map<string, number>();
   private controller = new AbortController();
   private cwd: string = process.cwd();
   private officeFactory: OfficeFactory | null = null;
@@ -469,8 +470,6 @@ export class OpenCodeAdapter implements HostAdapter {
     this.initialized = false;
     this.sessionDirCache.clear();
     this.pendingCalls.clear();
-    this.resumes.clear();
-    this.lastResume.clear();
   }
 
   // ---------------------------------------------------------------------------
@@ -668,62 +667,17 @@ export class OpenCodeAdapter implements HostAdapter {
     void (async () => {
       try {
         for await (const event of this.ctx!.event.subscribe({ signal: this.controller.signal }) as AsyncIterable<OpenCodeEvent>) {
-          if (event.type === 'session.idle') {
-            const sessionID = String(event.data?.sessionID ?? '');
-            if (!sessionID) continue;
-            try {
-              const dir = await this.resolveSessionDir(sessionID);
-              const run = await this.loadRunState(dir).catch(() => undefined);
-              if (!run) continue;
-              const { off, state } = run;
-              if (state.sessions[sessionID]) await freeIdleSeat(off, sessionID);
-              if (state.status !== 'running') continue;
-              if (state.halt) continue;
-
-              const cards = Object.values(state.cards);
-              const pending = cards.filter((c: Card) => c.state !== 'done');
-              if (pending.length === 0) continue;
-
-              // Only the coordinator is nudged: a worker goes idle on purpose.
-              const binding = state.sessions[sessionID];
-              if (binding && binding.agentId !== 'primary') {
-                const roster = await off.loadRoster(state.runId);
-                if (!roster.agents[binding.agentId]?.canDelegate) continue;
-              }
-
-              const count = this.resumes.get(sessionID) ?? 0;
-              if (count >= this.maxAutoResumes) {
-                log.warn('tope de auto-reanudaciones alcanzado', { sessionID, count });
-                continue;
-              }
-              const last = this.lastResume.get(sessionID);
-              if (last !== undefined && Date.now() - last < 1_500) continue;
-              this.lastResume.set(sessionID, Date.now());
-              this.resumes.set(sessionID, count + 1);
-
-              const { renderMesaBrief, snapshotMesa } = await import('ai-office-core/mesa');
-              const mesa = await snapshotMesa(off);
-              const mesaBrief = renderMesaBrief(mesa);
-
-              const texto = [
-                '[OFICINA - auto-continuacion]',
-                '',
-                `La corrida sigue abierta. Quedan ${pending.length} card(s) sin terminar.`,
-                '',
-                ...(mesaBrief ? ['---', '', '**La mesa:**', '', mesaBrief] : []),
-                '',
-                'Usá `oficina_board` para el panorama y `oficina_mesa` para ver la mesa.',
-                'No declares la corrida terminada mientras queden cards sin DONE.',
-              ].join('\n');
-
-              await this.ctx!.session.synthetic({
-                sessionID,
-                text: texto,
-                description: 'OFICINA: auto-continuacion',
-              });
-            } catch (err) {
-              log.error('fallo en la auto-continuacion', { error: String(err) });
-            }
+          if (event.type !== 'session.idle' && event.type !== 'session.execution.failed') continue;
+          const sessionID = String(event.data?.sessionID ?? '');
+          if (!sessionID) continue;
+          try {
+            const run = await this.loadRunState(await this.resolveSessionDir(sessionID));
+            if (!run) continue;
+            if (event.type === 'session.execution.failed') await onSessionFailed(run.off, sessionID);
+            else if (run.state.sessions[sessionID]) await this.push(sessionID, await onSeatIdle(run.off, sessionID));
+            else await this.push(sessionID, await this.continuation(run.off, run.state, sessionID));
+          } catch (err) {
+            log.error('fallo en la auto-continuacion', { error: String(err) });
           }
         }
       } catch (err) {
@@ -732,6 +686,57 @@ export class OpenCodeAdapter implements HostAdapter {
         }
       }
     })();
+  }
+
+  private async push(sessionID: string, text: string | undefined): Promise<void> {
+    if (!text) return;
+    await this.ctx!.session.synthetic({ sessionID, text, description: 'OFICINA' });
+  }
+
+  /** What an idle coordinator is told while cards are open. Its count is on disk (C17). */
+  private async continuation(off: Office, state: OfficeState, sessionID: string): Promise<string | undefined> {
+    const seat = state.coordinator;
+    if (seat?.sessionId !== sessionID || state.status !== 'running' || state.halt) return undefined;
+    const pending = Object.values(state.cards).filter((c: Card) => !CLOSED_STATES.has(c.state));
+    if (pending.length === 0) return undefined;
+    if (seat.resumes >= this.maxAutoResumes) {
+      log.warn('tope de auto-reanudaciones alcanzado', { sessionID, count: seat.resumes });
+      return undefined;
+    }
+    if (seat.lastResumeAt && Date.now() - Date.parse(seat.lastResumeAt) < 1_500) return undefined;
+    await off.runUnderLock(async (fresh) => {
+      if (!fresh.coordinator) return;
+      fresh.coordinator.resumes += 1;
+      fresh.coordinator.lastResumeAt = new Date().toISOString();
+      await off.saveState(fresh);
+    });
+
+    const { renderMesaBrief, snapshotMesa } = await import('ai-office-core/mesa');
+    const mesaBrief = renderMesaBrief(await snapshotMesa(off));
+    const mail = await announceMail(off, sessionID);
+
+    return [
+      '[OFICINA - auto-continuacion]',
+      '',
+      `La corrida sigue abierta. Quedan ${pending.length} card(s) sin terminar.`,
+      '',
+      ...(mail ? [mail, ''] : []),
+      ...(mesaBrief ? ['---', '', '**La mesa:**', '', mesaBrief] : []),
+      '',
+      'Usá `oficina_board` para el panorama y `oficina_mesa` para ver la mesa.',
+      'No declares la corrida terminada mientras queden cards sin DONE.',
+    ].join('\n');
+  }
+
+  /** Pushes new bus messages into a session that is working (C04). */
+  private async deliverMail(tool: string, sessionID: string): Promise<void> {
+    if (tool.startsWith('oficina_')) return;
+    try {
+      const off = this.runOffice(await this.resolveSessionDir(sessionID));
+      if (off) await this.push(sessionID, await announceMail(off, sessionID));
+    } catch (err) {
+      log.debug('no se pudo avisar el correo', { error: String(err) });
+    }
   }
 
   /** Register scope guard hooks (called from v2.ts) */
@@ -805,7 +810,8 @@ export class OpenCodeAdapter implements HostAdapter {
     // The tripwire detects what a command wrote outside its scope; it does not
     // revert it. The card cannot close until it is reverted.
     await this.ctx.tool.hook('execute.after', async (event: unknown) => {
-      const ev = event as { sessionID?: unknown; id?: unknown };
+      const ev = event as { tool?: unknown; sessionID?: unknown; id?: unknown };
+      await this.deliverMail(String(ev.tool), String(ev.sessionID));
       const call = this.pendingCalls.get(String(ev.id));
       if (!call) return;
       this.pendingCalls.delete(call.callId);

@@ -1,6 +1,6 @@
 {
   "name": "ai-office-host-antigravity",
-  "version": "5.5.0",
+  "version": "5.6.0",
   "description": "Antigravity plugin and adapter for AI-OFFICE (beta, not verified against a real Antigravity CLI)",
   "type": "module",
   "main": "./dist/AntigravityAdapter.js",
@@ -13,6 +13,9 @@
     "rules",
     "agents",
     "hooks.json",
+    "hooks",
+    "mcp",
+    "mcp_config.json",
     "scripts"
   ],
   "types": "./dist/AntigravityAdapter.d.ts",
@@ -23,18 +26,21 @@
     }
   },
   "scripts": {
-    "build": "node ./scripts/sync-plugin-version.mjs && tsc -p tsconfig.build.json",
-    "prepack": "node ./scripts/sync-plugin-version.mjs",
+    "build": "node ./scripts/sync-plugin-version.mjs && tsc -p tsconfig.build.json && node ./scripts/bundle.mjs",
+    "prepack": "node ./scripts/sync-plugin-version.mjs && node ./scripts/bundle.mjs",
     "dev": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "pretest": "node ./scripts/bundle.mjs"
   },
   "dependencies": {
-    "ai-office-core": "5.5.0"
+    "ai-office-core": "5.6.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5"
   },

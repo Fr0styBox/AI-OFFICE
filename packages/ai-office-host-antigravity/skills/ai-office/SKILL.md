@@ -1,10 +1,9 @@
 ---
 name: ai-office
 description: >-
-  Work an AI-OFFICE card end to end inside Antigravity. Use when the user asks to
-  run the office loop, work a card, or drive a task through gates and evidence.
-  Orchestrates the Antigravity host (sessions, tools, subagents) and never calls
-  a model API directly.
+  Run the AI-OFFICE desk inside Antigravity. Use when the user asks to plan work
+  as cards, run the office loop, work a card, or drive a task through review and
+  gates. Orchestrates the Antigravity host and never calls a model API directly.
 ---
 
 # AI-OFFICE (Antigravity)
@@ -13,17 +12,22 @@ AI-OFFICE orchestrates work through the host. The model and authentication are
 chosen by Antigravity, not by this skill. This is not the Gemini CLI and does
 not use `~/.gemini/commands`.
 
-## Steps
+The `oficina_*` tools are on the MCP server `ai-office_office`. Never edit
+`.oficina/` by hand.
 
-1. Read the card under `cards` in `.oficina/state.json`. If it is not there, say so and stop.
-2. Plan the work as an ordered checklist of verifiable slices.
-3. Execute each slice with the native Antigravity tools.
-4. Ask the read-only `reviewer` subagent to review the finished work.
-5. Record real command output as evidence; never claim success without it.
-6. Stop at the gate: do not self-approve a card.
+## Coordinator (the conversation the user talks to)
 
-## Rules
+1. `oficina_plan`: cards with disjoint scopes, acceptance criteria and a gate.
+2. `oficina_dispatch`: returns one `AI-OFFICE ticket tk-...` line per worker.
+3. `invoke_subagent` with one entry per ticket line as its `Prompt`. The office
+   replaces it with the briefing.
+4. Follow `oficina_next` / `oficina_board`. For a submitted card call
+   `oficina_call` with `purpose="review"` and launch the ticket it returns.
+5. `oficina_gate`, or `oficina_stop` if the user wants to stop.
 
-- Stay inside the card scope. Request help instead of editing out of scope.
-- No secrets, no network calls to model providers.
-- Evidence over assertions.
+## Worker or reviewer (launched with a ticket)
+
+1. `oficina_join` with the ticket, before anything else.
+2. Stay inside the card scope. Ask peers with `oficina_bus`.
+3. Record real command output with `oficina_evidence`, then `oficina_submit`.
+4. Never review your own card.

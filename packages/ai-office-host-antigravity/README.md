@@ -21,19 +21,45 @@ agy plugin validate --strict <dir>
 - Global: `~/.gemini/config/plugins/ai-office/`
 
 ## What the plugin contains
-`plugin.json`, `skills/`, `rules/`, `agents/`, `hooks.json` and `scripts/`.
+`plugin.json`, `skills/`, `rules/`, `agents/`, `hooks.json`, `hooks/desk.mjs`,
+`mcp_config.json` and `mcp/server.mjs`.
 
-The `Stop` hook asks the agent to continue while the office found in the
-workspace has pending gates, a card `in_progress` or `rework`, or a card in
-`review` without approval. It lets the agent stop after a user cancel or an
-error, when the run is halted or paused, and after a few continuations.
+- **Office tools.** The MCP server `ai-office_office` exposes the core
+  `oficina_*` tools plus `oficina_join` and `oficina_call`. The `PreToolUse` hook
+  stamps each call with the conversation that made it, backed by a one-use note
+  on disk. Calls with no stamp, an invented one or a replayed one are refused.
+  Only the coordinator conversation can use `oficina_stop`; if that conversation
+  is lost, the user has to recover the run outside Antigravity.
+- **Scope.** Workers write only inside their card. `.oficina/` and host config are
+  protected. Reviewers are read-only. Shell writes that no static check can see
+  are detected afterwards and block closing the card.
+- **Subagents.** While a run is open, `invoke_subagent` needs an office ticket per
+  entry and respects the run's limit; `define_subagent` is denied.
+- **Bus and Stop.** New messages are injected before the agent thinks. `Stop`
+  keeps a member or the coordinator working while the office is owed something,
+  with a cap, and never after a user cancel, an error or a halt.
+
+A project without a run is left alone.
 
 ## Usage
-In a session, ask: *"Use the ai-office skill to work card T-01."*
+Ask: *"Use the ai-office skill to build this with a team."*
 
-## Not enforced on Antigravity
-No subagent limits, no test-command gate and no `oficina_*` card tools. The `SessionStart` hook adds nothing to the session.
-Cards live in `.oficina/state.json`; the OpenCode tools are what create them.
+## Limits
+- **Antigravity hooks fail open.** A hook that fails or times out inside Node
+  answers `deny`. If Node itself cannot start, native writes are **not** blocked.
+  Office tools then refuse ordinary calls, but the caller stamp is not a
+  security boundary: a model that writes the note file itself with those native
+  writes can pass as any conversation. The same applies if the host ignored the
+  hook's `overwrite`. Only a mandatory organization hook closes the first gap.
+- A shell command that writes and mentions `.gemini` is denied during a run.
+  Writes to `~/.gemini` that the command does not show (a script file, a path
+  built at run time) are **not** detected.
+- Hook event and response shapes, the arguments of `invoke_subagent` and of the
+  file tools, whether hooks run inside subagents, and whether `overwrite` reaches
+  MCP arguments come from the documentation and are **not verified**.
+- `~/.gemini/**` is protected while a run is open.
+- MCP calls may ask for approval. Allow `mcp(ai-office_office/*)` yourself if you
+  want; the installer does not change your permissions.
 
 ## Adapter API
 `AntigravityAdapter` implements the `HostAdapter` interface. Each prompt is one

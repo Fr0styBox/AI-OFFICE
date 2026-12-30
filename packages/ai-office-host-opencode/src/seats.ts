@@ -3,7 +3,7 @@
  * `maxParallelAgents` until the host ends it, and OpenCode sessions outlive
  * their work, so nothing else frees the slot.
  */
-import { owed, type Office, type OfficeState } from 'ai-office-core';
+import { type Office, type OfficeState } from 'ai-office-core';
 
 type Seat = OfficeState['sessions'][string];
 
@@ -20,32 +20,29 @@ export const SEAT_TOOLS = new Set([
 ]);
 
 /** Released, delivered or already ruled on. */
-function finished(state: OfficeState, seat: Seat): boolean {
+export function finished(state: OfficeState, seat: Seat): boolean {
   const card = seat.cardId ? state.cards[seat.cardId] : undefined;
   if (!card) return true;
   if (seat.kind === 'review') return card.state !== 'review' || !!card.approval;
   return !BEING_WORKED.has(card.state);
 }
 
+/** A delivered worker sent to a teammate's card stays while that card is open (C13). */
+function helping(state: OfficeState, seat: Seat): boolean {
+  if (state.halt || (seat.kind ?? 'work') !== 'work') return false;
+  const target = seat.assisted?.at(-1);
+  return !!target && BEING_WORKED.has(state.cards[target]?.state ?? '');
+}
+
 export async function freeFinishedSeats(office: Office): Promise<void> {
   await office.ensureReady();
   await office.runUnderLock(async (state) => {
-    const done = Object.entries(state.sessions).filter(([, seat]) => finished(state, seat));
+    const done = Object.entries(state.sessions).filter(
+      // A retired seat (released, card kept) holds no slot and stays on the bus.
+      ([, seat]) => !(seat.released && seat.cardId) && finished(state, seat) && !helping(state, seat),
+    );
     if (done.length === 0) return;
-    for (const [sessionId] of done) office.endSession(state, sessionId);
-    await office.saveState(state);
-  });
-}
-
-/** A session went idle: its seat is kept only while it still owes something. */
-export async function freeIdleSeat(office: Office, sessionId: string): Promise<void> {
-  await office.runUnderLock(async (state) => {
-    const seat = state.sessions[sessionId];
-    if (!seat) return;
-    // A helper owes only the answers it was asked for.
-    if (seat.kind !== 'help' && !finished(state, seat)) return;
-    if ((await owed(office, state, seat)).length > 0) return;
-    office.endSession(state, sessionId);
+    for (const [sessionId] of done) office.retireSeat(state, sessionId);
     await office.saveState(state);
   });
 }

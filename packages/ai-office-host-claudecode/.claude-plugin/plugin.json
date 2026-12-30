@@ -1,6 +1,6 @@
 {
   "name": "ai-office",
-  "version": "5.5.0",
+  "version": "5.6.0",
   "description": "A hook-enforced office for Claude Code: cards, agents, message bus, independent review, subagent limits and a test gate.",
   "author": {
     "name": "SOCRAMbt"
@@ -19,7 +19,10 @@
       "command": "node",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs"
-      ]
+      ],
+      "env": {
+        "CLAUDE_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}"
+      }
     }
   }
 }

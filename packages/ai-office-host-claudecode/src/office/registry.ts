@@ -39,6 +39,10 @@ export interface Member {
   notified: string[];
   /** Teammate cards this member was already sent to help with. */
   assisted?: string[];
+  /** Who it wrote to since it was last sent to help. */
+  sent?: string[];
+  /** Times it was held back for not sending its findings. */
+  nagged?: number;
 }
 
 export interface Registry {

@@ -1,5 +1,10 @@
 # ai-office-cli
 
+## 5.6.0 - 2026-12-30
+
+### Changed
+- `install` copies the new Codex and Antigravity plugin files.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

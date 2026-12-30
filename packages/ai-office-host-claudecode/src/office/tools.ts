@@ -4,7 +4,7 @@
  * hook reports, never by what the model typed.
  */
 import { z } from 'zod';
-import { buildTools, ensureIndependentReviewer, installedSkills, isRunOpen, renderSkillsSection, type OficinaTool, type Office } from 'ai-office-core';
+import { authorizeTool, buildTools, ensureIndependentReviewer, installedSkills, isRunOpen, renderSkillsSection, type OficinaTool, type Office } from 'ai-office-core';
 import {
   COORDINATOR,
   addTicket,
@@ -18,26 +18,12 @@ import {
   type Member,
   type TicketKind,
 } from './registry.js';
+import { consumeReceipt, type Caller } from './receipt.js';
 
-/** Injected by the PreToolUse hook; whatever the model sent is overwritten. */
-export interface Caller {
-  session: string;
-  agent: string | null;
-}
+export type { Caller } from './receipt.js';
 
 export const CALLER_KEY = '__caller';
 
-/** Tools only the main session may use. */
-const COORDINATOR_ONLY = new Set([
-  'oficina_plan',
-  'oficina_dispatch',
-  'oficina_call',
-  'oficina_gate',
-  'oficina_stop',
-  'oficina_bus_cleanup',
-]);
-/** Tools that write a card's deliverable; read-only members cannot use them. */
-const WORK_ONLY = new Set(['oficina_assign', 'oficina_submit', 'oficina_next']);
 /** What a subagent can see before joining. */
 const OPEN = new Set(['oficina_board', 'oficina_status']);
 
@@ -71,7 +57,7 @@ const callArgs = z.object({
 function hostTools(office: Office): Record<string, { description: string; args: z.ZodType }> {
   return {
     // A subagent session is `cc:<agent_id>`; anything else is the main session.
-    ...(buildTools(office, { isChildSession: (session) => session.startsWith('cc:') }) as Record<
+    ...(buildTools(office, { isChildSession: (session) => session.startsWith('cc:'), hostAssists: true }) as Record<
       string,
       OficinaTool & { args: z.ZodType }
     >),
@@ -206,7 +192,7 @@ export async function callTool(projectDir: string, name: string, raw: unknown): 
   const caller = input[CALLER_KEY] as Caller | undefined;
   delete input[CALLER_KEY];
   // Fail closed: without the hook there is no identity to trust.
-  if (!caller?.session) {
+  if (!caller?.session || !(await consumeReceipt(name, caller))) {
     return fail('AI-OFFICE hooks are not running, so the caller cannot be identified. Enable the plugin hooks (/hooks) and retry.');
   }
 
@@ -242,11 +228,6 @@ export async function callTool(projectDir: string, name: string, raw: unknown): 
     if (member && isStale(member, await office.loadState())) member = undefined;
     if (!member && !OPEN.has(name)) return fail('Join first: call oficina_join with the ticket in your prompt.');
     if (member) await ensureBound(office, caller.agent, member);
-    if (COORDINATOR_ONLY.has(name)) return fail(`${name} is for the coordinator. Ask through oficina_bus.`);
-    if (member && member.kind !== 'work' && WORK_ONLY.has(name)) return fail(`A ${member.kind} seat is read-only.`);
-    if (name === 'oficina_review' && (member?.kind !== 'review' || input.cardId !== member.cardId)) {
-      return fail('Only the reviewer called for this card can record its verdict.');
-    }
   } else {
     if (name === 'oficina_join') return fail('The coordinator does not join; only subagents do.');
     if (name === 'oficina_review') {
@@ -271,19 +252,55 @@ export async function callTool(projectDir: string, name: string, raw: unknown): 
     }
   }
 
-  if (name === 'oficina_call') return call(office, callArgs.parse(input));
+  // Who may call what is the engine's table, the same one every host uses.
+  const before = await office.loadState();
+  const seat = caller.agent ? before.sessions[sessionKey(caller.agent)] : undefined;
+  const authorized = authorizeTool(
+    {
+      kind: caller.agent ? (member?.kind ?? 'child') : before.coordinator?.sessionId === caller.session ? 'coordinator' : 'root',
+      agentId: member?.agentId ?? null,
+      cardId: seat?.cardId ?? member?.cardId ?? null,
+    },
+    name,
+    input,
+  );
+  if (!authorized.ok) return fail(authorized.reason);
+  const args = authorized.args;
+
+  if (name === 'oficina_call') return call(office, callArgs.parse(args));
 
   const agentId = member?.agentId ?? COORDINATOR;
   // The schema decides whether this tool takes an agentId at all.
-  if ('agentId' in ((def.args as z.ZodObject).shape ?? {})) input.agentId = agentId;
+  if ('agentId' in ((def.args as z.ZodObject).shape ?? {})) args.agentId = agentId;
 
-  const parsed = def.args.safeParse(input);
+  const parsed = def.args.safeParse(args);
   if (!parsed.success) return fail(z.prettifyError(parsed.error));
   const result = await (def as unknown as OficinaTool).execute(parsed.data as never, {
     directory: office.paths.projectRoot,
     sessionID: caller.agent ? sessionKey(caller.agent) : caller.session,
     agent: agentId,
   });
+
+  // A new run owes nothing to the previous one: its seats and tickets are gone.
+  if (name === 'oficina_plan' && (await office.loadState()).runId !== before.runId) {
+    await updateRegistry(office, (r) => {
+      r.members = {};
+      r.tickets = {};
+      r.coordinatorNotified = [];
+    });
+  }
+
+  // Remembered so a helper is not let go before it sent its findings.
+  const wrote =
+    (name === 'oficina_bus' && (args.action === 'send' || args.action === 'help')) ||
+    (name === 'oficina_mesa' && args.action === 'respond');
+  if (caller.agent && wrote) {
+    const to = Array.isArray(args.to) ? args.to.map(String) : ['*'];
+    await updateRegistry(office, (r) => {
+      const sender = r.members[caller.agent!];
+      if (sender) (sender.sent ??= []).push(...to);
+    });
+  }
 
   // The Stop hook follows the registry: keep it on whoever holds the seat now.
   if (!caller.agent && name === 'oficina_stop' && (await office.loadState()).coordinator?.sessionId === caller.session) {

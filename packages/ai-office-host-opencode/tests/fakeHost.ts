@@ -27,33 +27,45 @@ export interface FakeHost {
   call(name: string, args: Record<string, unknown>, sid: string, agent?: string): Promise<string>
   /** A session the host knows about; with `parent`, a child of it. */
   newSession(parent?: string): string
+  /** Sessions the host knows about, with their parent. */
+  sessions: Map<string, string | undefined>
   /** Sessions the office itself created, in order. */
   spawned: string[]
+  /** Every prompt the office sent to a session. */
+  prompts: string[]
+  /** What the office pushed into sessions with `session.synthetic`. */
+  pushed: Array<{ sessionID: string; text: string }>
   /** Delivers a host event to whoever subscribed. */
   emit(event: { type: string; data?: { sessionID?: string } }): Promise<void>
   /** A native host tool: rejects when a hook denies it. */
   native(tool: string, input: Record<string, unknown>, sid: string): Promise<void>
   state(): any
+  /** Unloads this plugin instance and leaves the project in place. */
+  shutdown(): Promise<void>
   cleanup(): Promise<void>
 }
 
-export async function fakeHost(files: Record<string, string> = {}): Promise<FakeHost> {
-  const dir = mkdtempSync(path.join(tmpdir(), 'aio-host-'))
-  const project = { 'package.json': '{"scripts":{"test":"node -e \\"console.log(\'1 passed\')\\""}}', ...files }
-  for (const [name, content] of Object.entries(project)) writeFileSync(path.join(dir, name), content)
+/** `reuse` loads a second plugin over the same project and sessions, as a host reload does. */
+export async function fakeHost(files: Record<string, string> = {}, reuse?: FakeHost): Promise<FakeHost> {
+  const dir = reuse?.dir ?? mkdtempSync(path.join(tmpdir(), 'aio-host-'))
+  if (!reuse) {
+    const project = { 'package.json': '{"scripts":{"test":"node -e \\"console.log(\'1 passed\')\\""}}', ...files }
+    for (const [name, content] of Object.entries(project)) writeFileSync(path.join(dir, name), content)
+  }
 
-  const sessions = new Map<string, string | undefined>()
-  const spawned: string[] = []
+  const sessions = reuse?.sessions ?? new Map<string, string | undefined>()
+  const spawned = reuse?.spawned ?? []
+  const prompts = reuse?.prompts ?? []
+  const pushed = reuse?.pushed ?? []
   const tools: Record<string, FakeTool> = {}
   const hooks: Record<string, Hook> = {}
-  let count = 0
   let calls = 0
   const events: unknown[] = []
   let wake = () => {}
   let closed = false
 
   const newSession = (parent?: string): string => {
-    const id = `ses_${++count}`
+    const id = `ses_${sessions.size + 1}`
     sessions.set(id, parent)
     return id
   }
@@ -67,13 +79,19 @@ export async function fakeHost(files: Record<string, string> = {}): Promise<Fake
         spawned.push(id)
         return { id }
       },
-      prompt: async () => ({}),
+      prompt: async ({ text }: { text: string }) => {
+        prompts.push(text)
+        return {}
+      },
       get: async ({ sessionID }: { sessionID: string }) => {
         if (!sessions.has(sessionID)) throw new Error(`session not found: ${sessionID}`)
         const parentID = sessions.get(sessionID)
         return { location: { directory: dir }, ...(parentID ? { parentID } : {}) }
       },
-      synthetic: async () => ({}),
+      synthetic: async (input: { sessionID: string; text: string }) => {
+        pushed.push(input)
+        return {}
+      },
       hook: async (name: string, fn: Hook) => {
         hooks[`session.${name}`] = fn
       },
@@ -110,12 +128,21 @@ export async function fakeHost(files: Record<string, string> = {}): Promise<Fake
     await hooks['tool.execute.before']!({ tool, input, sessionID: sid, id: `call_${++calls}` })
   }
 
+  const shutdown = async (): Promise<void> => {
+    closed = true
+    wake()
+    await adapter.shutdown()
+  }
+
   return {
     dir,
     tools,
     hooks,
     office,
+    sessions,
     spawned,
+    prompts,
+    pushed,
     newSession,
     native,
     async emit(event) {
@@ -134,10 +161,9 @@ export async function fakeHost(files: Record<string, string> = {}): Promise<Fake
       }
     },
     state: () => JSON.parse(readFileSync(path.join(dir, '.oficina', 'state.json'), 'utf8')),
+    shutdown,
     async cleanup() {
-      closed = true
-      wake()
-      await adapter.shutdown()
+      await shutdown()
       rmSync(dir, { recursive: true, force: true })
     },
   }

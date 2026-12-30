@@ -1,6 +1,6 @@
 # AI-OFFICE architecture
 
-Describes version 5.4.0. See [COMPATIBILITY.md](COMPATIBILITY.md) for what was verified on each host.
+See [COMPATIBILITY.md](COMPATIBILITY.md) for what was verified on each host.
 
 ## Packages
 
@@ -10,12 +10,12 @@ Describes version 5.4.0. See [COMPATIBILITY.md](COMPATIBILITY.md) for what was v
 | `ai-office-cli` | The `ai-office` command: `install`, `run`, `detect`, `config` and related |
 | `ai-office-host-opencode` | OpenCode plugin: tools and hooks on top of the core |
 | `ai-office-host-claudecode` | Claude Code plugin (office MCP server and hooks) and a CLI adapter |
-| `ai-office-host-codex` | Codex plugin (skill, SessionStart hook) and a CLI adapter |
-| `ai-office-host-antigravity` | Antigravity plugin (skill, rules, agent, hooks) and a CLI adapter |
+| `ai-office-host-codex` | Codex plugin (office MCP server, hooks, agents) and a CLI adapter |
+| `ai-office-host-antigravity` | Antigravity plugin (office MCP server, hooks, agents, rules) and a CLI adapter |
 
 AI-OFFICE calls no model API. Adapters drive the host's own plugin API or CLI.
 
-What is enforced depends on the host. The engine described under "OpenCode" also runs in Claude Code (see below); it is not active in Codex or Antigravity.
+All four hosts use the shared desk in `core/src/desk`. What a host can actually enforce depends on its hooks; see COMPATIBILITY.md.
 
 ## OpenCode
 
@@ -65,11 +65,11 @@ It does not use cards, evidence, reviews or scope checks.
 
 ## Codex
 
-A skill and a `SessionStart` hook that adds the `.oficina` summary to the session. No gates and no agent limits.
+`hooks/desk.mjs` and `mcp/server.mjs` bundle the core. Hooks stamp the caller, check scope and tickets, and deliver the bus. See the package README for limits.
 
 ## Antigravity
 
-A skill, rules, a reviewer agent and two hooks. The `Stop` hook (`scripts/verify.mjs`) asks the agent to continue when an existing `.oficina` run has pending gates or unverified cards. It runs no commands.
+Same shape as Codex: an MCP server for the office tools and `PreToolUse`, `PostToolUse`, `PreInvocation` and `Stop` hooks over the core desk.
 
 ## CLI
 

@@ -13,14 +13,17 @@
 import {z} from 'zod'
 import type { Card, MessageKind, MessagePriority } from "../types.js"
 import {CHANNELS} from '../bus.js'
-import {Office, renderFicha} from '../office.js'
+import {Office, renderFicha, pendingDependencies} from '../office.js'
 import {renderBriefing} from '../briefing.js'
 import {dispatchOffice, reviveOwner} from '../dispatch.js'
 import {bootstrapIntegratorIfNeeded} from '../bootstrap.js'
 import {snapshotMesa, renderMesa} from '../mesa.js'
-import {shortId} from '../fsx.js'
+import path from 'node:path'
+import {shortId, readText, exists} from '../fsx.js'
+import {cardDir} from '../paths.js'
 import {ActiveWorkersError, isRunOpen, resolveCaller, type Caller} from '../desk/identity.js'
 import {authorizeTool} from '../desk/policy.js'
+import {pickAssist, sendToAssist} from '../desk/assist.js'
 
 /**
  * La forma neutra de una tool.
@@ -114,6 +117,8 @@ const cardTypeSchema = z.enum([
  */
 /** Hooks que el entry point puede inyectar en el ciclo de la corrida. */
 export interface ToolHooks {
+  /** El host ordena la ayuda (C13) desde su propio hook: `oficina_submit` no la repite. */
+  hostAssists?: boolean
   /** ¿La sesión tiene padre? Sin esto, toda sesión sin asiento se trata como raíz. */
   isChildSession?: (sessionId: string) => boolean | Promise<boolean>
   /** ¿La sesión sigue existiendo? Solo un `false` habilita la toma de control. */
@@ -151,11 +156,19 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         "Usá esto UNA vez, al inicio de la corrida. Un card = un entregable coherente; si tiene más de 5 criterios de aceptación, partila.",
       args: {
         objective: z.string().describe("El objetivo de la corrida, textual."),
+        root: z
+          .string()
+          .optional()
+          .describe("Subcarpeta del proyecto (relativa) donde corren build y test. Los scopes siguen siendo desde la raíz."),
         cards: z
           .array(
             z.object({
               title: z.string().describe("Verbo + objeto. Específico."),
               type: cardTypeSchema.describe("Tipo de trabajo."),
+              role: z
+                .string()
+                .optional()
+                .describe("Rol explícito para la card (slug o nombre del catálogo, o uno propio). Manda sobre el match."),
               requiredCapabilities: z
                 .array(z.string())
                 .describe(
@@ -207,6 +220,13 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
       async execute(args, ctx) {
         const off = officeOf(ctx)
         await off.init()
+        if (args.root) {
+          const target = path.resolve(off.paths.projectRoot, args.root)
+          const inside = path.relative(off.paths.projectRoot, target)
+          if (inside.startsWith("..") || path.isAbsolute(inside) || !exists(path.join(target, "."))) {
+            return { title: "Plan rechazado", output: `root debe ser una carpeta existente dentro del proyecto: ${args.root}` }
+          }
+        }
         const state = await off.loadState(args.objective)
         let updated
         try {
@@ -214,6 +234,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             mode: args.mode,
             maxParallelAgents: args.maxParallelAgents ?? args.maxAgents,
             objective: args.objective,
+            root: args.root,
           })
         } catch (error) {
           if (error instanceof ActiveWorkersError) return { title: "Plan rechazado", output: error.message }
@@ -347,6 +368,9 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
 
         const roster = await off.loadRoster(state.runId)
         const entry = roster.agents[args.agentId]
+        const findings = card.rejections > 0
+          ? await readText(path.join(cardDir(off.paths, card.id), `findings-${card.rejections}.md`))
+          : null
 
         return {
           title: `${card.id}: ${card.title}`,
@@ -354,6 +378,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             `**Card ${card.id}: ${card.title}** (${card.type})`,
             "",
             `**Por qué esta:** ${reason}`,
+            ...(findings ? ["", "**Hallazgos del último rechazo (corregí exactamente esto):**", findings] : []),
             "",
             "**Acceptance criteria:**",
             ...card.acceptance.map((a: string) => `- ${a}`),
@@ -400,6 +425,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         if (!result.ok) return { title: "No se pudo entregar", output: result.reason }
 
         const card = state.cards[args.cardId]!
+        const assist = await orderAssist(off, ctx.sessionID)
         return {
           title: `${args.cardId} entregada`,
           output: [
@@ -408,6 +434,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             `**Revisor asignado:** ${card.reviewer ?? "(sin asignar)"}`,
             "",
             "El revisor corre ahora. Si te rechaza, vas a recibir el motivo y una instrucción concreta de qué corregir.",
+            ...(assist ? ["", assist] : []),
           ].join("\n"),
           metadata: { cardId: args.cardId },
         }
@@ -982,6 +1009,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             }
             const card = postDispatch.cards[cardId]
             if (!card || !card.owner) continue
+            if (card.state !== "in_progress" && pendingDependencies(postDispatch, card).length > 0) continue
             if (card.state !== "todo" && card.state !== "in_progress" && card.state !== "rework") continue
             if (dispatchedKeys.has(`${card.owner}:${cardId}`)) continue
             // Owner ya enlazado con una sesión para ESTA card: no duplicar.
@@ -1194,7 +1222,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
           }
           const msg = await off.bus.send(CHANNELS.peer, {
             from: args.agentId,
-            to: args.to ?? [],
+            to: args.to ?? (await askerOf(off, args.messageId)),
             kind: (args.kind ?? "HELP_ACCEPT") as never,
             subject: args.cardId ?? "",
             body: args.body ? safeJson(args.body) : {},
@@ -1666,7 +1694,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
             }
             const msg = await off.bus.send(CHANNELS.peer, {
               from: args.agentId,
-              to: args.to ?? [],
+              to: args.to ?? (await askerOf(off, args.messageId)),
               kind: args.kind as never,
               subject: args.cardId ?? "",
               body: args.body ? safeJson(args.body) : {},
@@ -1768,6 +1796,21 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
   }
   return wrapped
 
+  /** C13 sin depender de ningún hook: quien entrega se lleva la orden de ayuda. */
+  async function orderAssist(off: Office, sessionId: string): Promise<string | undefined> {
+    if (hooks.hostAssists) return undefined
+    const state = await off.loadState()
+    const seat = state.sessions[sessionId]
+    const target = seat && (await pickAssist(off, state, seat))
+    if (!seat || !target) return undefined
+    await off.runUnderLock(async (fresh) => {
+      const binding = fresh.sessions[sessionId]
+      if (binding) Object.assign(binding, { assisted: [...(binding.assisted ?? []), target.card.id], assistOrdered: true })
+      await off.saveState(fresh)
+    })
+    return sendToAssist(off, seat, target)
+  }
+
   /**
    * Quién llama. La primera raíz que coordina queda registrada; el arranque en
    * frío despliega su ficha si el roster todavía no tiene a nadie que delegue.
@@ -1800,6 +1843,16 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
     const delegator = Object.values(roster.agents).find((a) => a.canDelegate)?.id
     return { ...caller, agentId: own ?? delegator ?? ctx.agent ?? "integrator" }
   }
+}
+
+/** Quién mandó el mensaje que se contesta: sin `to`, la respuesta vuelve a él. */
+async function askerOf(off: Office, messageId: string | undefined): Promise<string[]> {
+  if (!messageId) return []
+  for (const channel of Object.values(CHANNELS)) {
+    const found = (await off.bus.readChannel(channel)).find((m) => m.id === messageId)
+    if (found) return [found.from]
+  }
+  return []
 }
 
 const denied = (reason: string): OficinaToolResult => ({ title: "No autorizado", output: reason })

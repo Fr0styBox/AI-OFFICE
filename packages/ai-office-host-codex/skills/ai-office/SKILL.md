@@ -1,27 +1,30 @@
 ---
 name: ai-office
 description: >-
-  Work an AI-OFFICE card end to end inside Codex. Use when the user asks to run
-  the office loop, work a card, or drive a task through gates and evidence.
-  Orchestrates the Codex host (sessions, tools, skills) and never calls a model
+  Run or work an AI-OFFICE team inside Codex: cards, subagents, message bus,
+  independent review and a test gate. Use when the user asks to run the office,
+  work a card, or drive a task through gates and evidence. Never calls a model
   API directly.
 ---
 
 # AI-OFFICE (Codex)
 
-AI-OFFICE orchestrates work through the host. The model and authentication are
-chosen by Codex, not by this skill.
+The model and authentication are chosen by Codex, not by this skill. The rules
+are enforced by the plugin hooks and the `oficina_*` tools; this is the order.
 
-## Steps
+## Coordinator
 
-1. Read the card under `cards` in `.oficina/state.json`. If it is not there, say so and stop.
-2. Plan the work as an ordered checklist of verifiable slices.
-3. Execute each slice with the native Codex tools.
-4. Record real command output as evidence; never claim success without it.
-5. Stop at the gate: do not self-approve a card.
+1. `oficina_plan` with the objective and cards (disjoint scopes).
+2. `oficina_doctor`, follow its probe steps, end the turn.
+3. `oficina_dispatch`. If it names missing hooks, ask the user to review `/hooks`.
+4. Make each `spawn_agent` call it lists, with the ticket line as the message.
+5. For each delivered card: `oficina_call` purpose="review", then `oficina_gate`.
 
-## Rules
+## Subagent
 
-- Stay inside the card scope. Request help instead of editing out of scope.
-- No secrets, no network calls to model providers.
-- Evidence over assertions.
+1. `oficina_join` with the ticket, then follow the briefing it returns.
+2. Stay inside the card scope. Ask with `oficina_bus`; do not edit other areas.
+3. Record real command output with `oficina_evidence`, then `oficina_submit`.
+4. Never review your own card.
+
+If the `oficina_*` tools are not available, say so: nothing is being enforced.

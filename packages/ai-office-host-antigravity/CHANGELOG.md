@@ -1,5 +1,24 @@
 # ai-office-host-antigravity
 
+## 5.6.0 - 2026-12-30
+
+### Added
+- Office MCP server, hooks and worker agent. Not verified against a real Antigravity host.
+
+### Added
+- MCP server with the `oficina_*` tools, plus `oficina_join` and `oficina_call`.
+- `PreToolUse`, `PostToolUse`, `PreInvocation` and `Stop` hooks over the core desk: identity, card scope, subagent tickets and limit, bus delivery and the team rule.
+- `ai-office-worker` subagent; the reviewer can record its verdict.
+
+### Changed
+- `scripts/verify.mjs` and the empty `SessionStart` hook are replaced by `hooks/desk.mjs`.
+
+### Fixed
+- A denied permission in headless mode is reported as a failed run.
+- `spawnSubagent` returns the final status instead of `starting`.
+
+Tested with hand-written events and a fake `agy`. Not verified against a real Antigravity CLI, app or IDE.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

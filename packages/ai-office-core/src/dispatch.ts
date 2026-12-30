@@ -39,7 +39,7 @@ import { memorySummary } from "./memory.js"
 import { auditRepo, loadTraits, selectTraitsForCard } from "./traits.js"
 import { ensureDir, nowIso, stableHash, writeAtomic } from "./fsx.js"
 import { renderEnvironmentSheet } from "./environment.js"
-import type { Office } from "./office.js"
+import { pendingDependencies, type Office } from "./office.js"
 
 export interface DispatchOptions {
   /** Raíz del proyecto (donde va `.opencode/agents/`). */
@@ -396,8 +396,30 @@ export async function dispatchOffice(
     const card = state.cards[cardId]
     if (!card) continue
     if (card.owner) continue
+    // Un dependiente se despacha cuando lo que espera está DONE (C05).
+    if (pendingDependencies(state, card).length > 0) continue
     // Modo Célula: 1 Ejecutor. Una card por corrida.
     if (liteMode && result.dispatched.length >= 1) break
+
+    // M1: un rol pedido en el plan no se discute con el catálogo.
+    if (card.role) {
+      const primary =
+        agentsDispatched < maxAgents
+          ? await instantiate(
+              office, roster, explicitAgent(card, options.catalog), card, options,
+              card.requiredCapabilities, [], false, undefined, state,
+            )
+          : undefined
+      if (!primary) {
+        result.unassigned.push(cardId)
+        continue
+      }
+      agentsDispatched += 1
+      result.dispatched.push(primary)
+      card.owner = primary.agentId
+      card.reviewer = null
+      continue
+    }
 
     const panel: RolePanel = buildPanel(options.catalog, card.requiredCapabilities, {
       maxComplements: liteMode ? 0 : options.maxComplements,
@@ -643,6 +665,29 @@ async function instantiateFactory(
     agentFile,
     artifacts: briefing.artifacts.map((a) => a.filename),
     isPeer: false,
+  }
+}
+
+/** El agente del catálogo con ese slug o nombre; si no hay, uno con ese rol y nada más. */
+function explicitAgent(card: Card, catalog: CatalogAgent[]): CatalogAgent {
+  const role = card.role!
+  const known = catalog.find((a) => a.slug === role || agentNameFor(a.displayName) === agentNameFor(role))
+  if (known) return { ...known, slug: role }
+  return {
+    slug: role,
+    displayName: role,
+    description: card.title,
+    vibe: "",
+    division: "factory",
+    path: "",
+    capabilities: card.requiredCapabilities,
+    missions: [`Entregar ${card.title} cumpliendo exactamente: ${card.acceptance.join("; ")}.`],
+    deliverables: ["handoff.md", "evidence.md"],
+    advanced: [],
+    rules: [],
+    sections: {},
+    sourcePrompt: "",
+    searchText: role,
   }
 }
 

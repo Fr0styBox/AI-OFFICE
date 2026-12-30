@@ -22,9 +22,9 @@ The core engine (`ai-office-core`) has no platform SDKs. Host integration goes t
 | Package | How it integrates |
 |---|---|
 | `ai-office-host-opencode` | OpenCode plugin API (`src/OpenCodeAdapter.ts`, peer `@opencode/plugin`). Registers the `oficina_*` tools and hooks. |
-| `ai-office-host-claudecode` | Plugin with hooks (`hooks/office.mjs`) for the test gate and subagent limits. `src/ClaudeCodeAdapter.ts` runs the `claude` CLI. |
-| `ai-office-host-codex` | Plugin (skill and `SessionStart` hook). `src/CodexAdapter.ts` runs `codex exec --json`. |
-| `ai-office-host-antigravity` | Plugin (skill, rules, agent, hooks). `src/AntigravityAdapter.ts` runs `agy -p`. |
+| `ai-office-host-claudecode` | Plugin with the office MCP server and desk hooks; `hooks/office.mjs` adds the test gate and subagent limits. `src/ClaudeCodeAdapter.ts` runs the `claude` CLI. |
+| `ai-office-host-codex` | Plugin with the office MCP server, hooks, agent templates and skill. `src/CodexAdapter.ts` runs `codex exec --json`. |
+| `ai-office-host-antigravity` | Plugin with the office MCP server, hooks, worker and reviewer agents, rules and skill. `src/AntigravityAdapter.ts` runs `agy -p`. |
 
 Codex and Antigravity are not verified against their real CLIs.
 

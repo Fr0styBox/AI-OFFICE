@@ -52,15 +52,23 @@ describe('Antigravity native plugin structure', () => {
     const hooks = JSON.parse(readFileSync(path.join(root, 'hooks.json'), 'utf-8'))
     const group = Object.values(hooks)[0] as any
     expect(group.enabled).toBe(true)
+    // Tool events group their hooks under a matcher; the others are flat.
     const refs: string[] = []
-    for (const evt of ['SessionStart', 'Stop', 'PreToolUse', 'PostToolUse']) {
-      for (const h of group[evt] || []) refs.push(h.command)
+    for (const evt of ['PreToolUse', 'PostToolUse', 'PreInvocation', 'Stop']) {
+      expect(group[evt], evt).toBeDefined()
+      for (const h of group[evt]) for (const c of h.hooks ?? [h]) refs.push(c.command)
     }
-    expect(refs.length).toBeGreaterThan(0)
     for (const cmd of refs) {
-      const rel = cmd.replace(/^node\s+/, '').trim()
+      const rel = cmd.split(' ')[1]
       expect(existsSync(path.join(root, rel))).toBe(true)
     }
+  })
+
+  it('declares the office MCP server under the key the hook seals', () => {
+    const mcp = JSON.parse(readFileSync(path.join(root, 'mcp_config.json'), 'utf-8'))
+    const plugin = JSON.parse(readFileSync(path.join(root, 'plugin.json'), 'utf-8'))
+    expect(`${plugin.name}_${Object.keys(mcp.mcpServers)[0]}`).toBe('ai-office_office')
+    expect(existsSync(path.join(root, mcp.mcpServers.office.args[0]))).toBe(true)
   })
 
   it('does NOT use the Gemini CLI or ~/.gemini/commands', () => {

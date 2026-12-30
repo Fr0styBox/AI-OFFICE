@@ -69,7 +69,10 @@ describe("H5 Claude Code: una segunda ventana no toma la coordinación", () => {
   const hostTools = new URL("../../ai-office-host-claudecode/src/office/tools.ts", import.meta.url).href
   const run = async (session: string, name: string, args: Record<string, unknown> = {}) => {
     const { callTool, CALLER_KEY } = await import(/* @vite-ignore */ hostTools)
-    return (await callTool(tmp, name, { ...args, [CALLER_KEY]: { session, agent: null } })).text as string
+    // El host solo cree al llamador que dejó recibo su hook.
+    const { issueReceipt } = await import(/* @vite-ignore */ new URL("./receipt.ts", hostTools).href)
+    const receipt = await issueReceipt({ tool: name, toolUseId: null, session, agent: null })
+    return (await callTool(tmp, name, { ...args, [CALLER_KEY]: { session, agent: null, receipt } })).text as string
   }
   const plan = (session: string, title: string) =>
     run(session, "oficina_plan", { objective: title, cards: [{ ...card(title), requiredCapabilities: [], dependsOn: [] }] })

@@ -230,6 +230,10 @@ async function disarm(office: Office, callId: string): Promise<Armed | undefined
   return entry
 }
 
+/** Un intérprete ejecutando un archivo: lo que escribe no se ve en el comando. */
+const INTERPRETED_FILE =
+  /(?:^|[\s;&|(/\\])(?:node|nodejs|python\d?|py|bun|deno|ruby|perl)(?:\.exe)?["']?(?:\s+-[\w=:.-]+)*(?:\s+run)?\s+["']?(?!-)[^\s"'|&;]+\.[a-z]+\b/i
+
 /**
  * Compara con la foto previa. Devuelve las rutas escritas fuera de scope y las
  * anota en la card, que no puede cerrarse hasta revertirlas.
@@ -240,7 +244,9 @@ export async function afterCall(office: Office, call: GuardCall): Promise<string
   if (!entry) return []
   const root = office.paths.projectRoot
   const after = await photograph(root, entry.scope)
-  const { changes } = diffSnapshots(entry.before, after, entry.scope)
+  const { changes, incomplete } = diffSnapshots(entry.before, after, entry.scope)
+  // Una foto cortada no permite afirmar que no haya más escrituras: se dice.
+  const notice = incomplete ? ["(foto truncada: puede haber escrituras fuera de scope sin detectar)"] : []
 
   const state = await office.loadState().catch(() => undefined)
   // Los agentes en paralelo escriben en su card: no es una fuga de este.
@@ -249,7 +255,8 @@ export async function afterCall(office: Office, call: GuardCall): Promise<string
     .flatMap((c) => c.scope.mayTouch)
   // Con el motor en otro proceso, un cambio de estado solo se atribuye al
   // comando si el comando puede escribir (`npm test` no puede acusarse).
-  const suspicious = analyzeShellCommand(call.command ?? "").length > 0 || /oficina/i.test(call.command)
+  const suspicious =
+    analyzeShellCommand(call.command).length > 0 || /oficina/i.test(call.command) || INTERPRETED_FILE.test(call.command)
 
   const leaked = changes.filter(({ path: file }) => {
     const name = toPosix(file).toLowerCase()
@@ -263,9 +270,9 @@ export async function afterCall(office: Office, call: GuardCall): Promise<string
     if (matchesScope(name, HOST_CONFIG)) return true
     return !matchesScope(file, entry.scope) && !matchesScope(file, others)
   })
-  if (leaked.length === 0) return []
+  if (leaked.length === 0) return notice
   await record(office, entry.cardId, leaked.map((c) => `${c.kind} ${c.path}`))
-  return leaked.map((c) => c.path)
+  return [...leaked.map((c) => c.path), ...notice]
 }
 
 async function record(office: Office, cardId: string, violations: string[]): Promise<void> {

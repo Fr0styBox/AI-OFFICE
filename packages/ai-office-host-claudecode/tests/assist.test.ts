@@ -50,7 +50,14 @@ describe('a finished worker helps the teammate with most left', { timeout: 60_00
   });
 
   it('moves to the next teammate, then leaves and frees its slot', async () => {
+    // It only moves on once it sent the owner something (C13).
+    const sent = (to: string) =>
+      updateRegistry(createOffice(project), (r) => {
+        r.members.done!.sent = [to];
+      });
+    await sent('caro');
     expect(String((await stop('done')).reason)).toContain('Help beto');
+    await sent('beto');
     expect(await stop('done')).toEqual({});
     expect(await sessions()).not.toContain(sessionKey('done'));
     expect((await readRegistry(createOffice(project))).members.done!.assisted).toEqual(['C', 'B']);

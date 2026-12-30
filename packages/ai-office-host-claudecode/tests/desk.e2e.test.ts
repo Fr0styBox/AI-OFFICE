@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const project = mkdtempSync(path.join(tmpdir(), 'ai-office-desk-'));
-const env = { ...process.env, CLAUDE_PROJECT_DIR: project };
+const data = mkdtempSync(path.join(tmpdir(), 'ai-office-data-'));
+const env = { ...process.env, CLAUDE_PROJECT_DIR: project, CLAUDE_PLUGIN_DATA: data };
 const TOOL = 'mcp__plugin_ai-office_office__';
 
 let server: ChildProcessWithoutNullStreams;
@@ -32,7 +33,9 @@ function hook(input: Record<string, unknown>): any {
     env,
     encoding: 'utf8',
   });
-  expect(run.status, run.stderr).toBe(0);
+  const seen = `${String(input.hook_event_name)} status=${run.status} signal=${run.signal} stdout=${run.stdout?.length} stderr=${run.stderr}`;
+  expect(run.status, seen).toBe(0);
+  expect(run.stdout, seen).not.toBe('');
   return JSON.parse(run.stdout);
 }
 
@@ -66,6 +69,7 @@ afterAll(async () => {
   server.kill();
   await exited;
   rmSync(project, { recursive: true, force: true });
+  rmSync(data, { recursive: true, force: true });
 });
 
 // Every step starts at least one Node process; under a parallel monorepo run that is slow.

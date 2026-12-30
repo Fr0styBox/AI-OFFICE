@@ -80,7 +80,10 @@ export function claimLaunch(
 }
 
 /** Sienta una sesión con un ticket. Un solo uso. */
-export function joinTicket(office: Office, sessionId: string, ticketId: string): Promise<SessionBinding> {
+export async function joinTicket(office: Office, sessionId: string, ticketId: string): Promise<SessionBinding> {
+  // Sentar un worker reclama su card (C05) antes de tocar el ticket: si el
+  // claim se niega no hay asiento y el ticket sigue sirviendo.
+  await claimForTicket(office, ticketId)
   return office.runUnderLock(async (state) => {
     const ticket = liveTicket(state, ticketId)
     if (!ticket) throw new Error(`Ticket desconocido, usado o de otra corrida: ${ticketId}`)
@@ -92,4 +95,19 @@ export function joinTicket(office: Office, sessionId: string, ticketId: string):
     await office.saveState(state)
     return state.sessions[sessionId]!
   })
+}
+
+/** Lanza si el asiento work de este ticket no puede tener su card. */
+async function claimForTicket(office: Office, ticketId: string): Promise<void> {
+  const state = await office.loadState()
+  const ticket = liveTicket(state, ticketId)
+  if (!ticket || ticket.kind !== "work" || !ticket.cardId) return
+  const card = state.cards[ticket.cardId]
+  if (!card) throw new Error(`no existe la card ${ticket.cardId}`)
+  if (card.owner && card.owner !== ticket.agentId) {
+    throw new Error(`la card ${card.id} pertenece a ${card.owner}, no a ${ticket.agentId}`)
+  }
+  if (card.state !== "todo" && card.state !== "rework") return
+  const claimed = await office.claimCard(state, ticket.agentId, card.id)
+  if (!claimed.ok) throw new Error(claimed.reason)
 }

@@ -38,6 +38,14 @@ claude plugin install ai-office@ai-office
 
 Limits: the scope check reads shell commands and compares the file tree after them; it is not a sandbox.
 
+- While a run is open, a subagent without a seat cannot write, and subagents may call only tools of other MCP servers whose name is clearly a read (`get_`, `list_`, `read_`, `search_`, `find_`, `view_`, `describe_`). Doubtful names such as `query`, `fetch` or `check_out` are denied, and so are some harmless ones.
+- `PreToolUse` hooks declare `onFailure: "block"`, which needs Claude Code 2.1.295 or later. `/ai-office:run` warns on an older version.
+- Accepted limitation: `node -e` (and any inline interpreter code) never counts as read-only, so review and help seats cannot use it.
+- Accepted limitation: the tripwire reports after the command ran. It detects a script that wrote `.oficina/state.json`; it does not prevent it. In a tree too large to photograph it says the photo was truncated.
+- The plan's 500 ms hook budget is tested loosely and only for `PostToolUse`. A worker's shell command also photographs the tree in `PreToolUse`, which takes longer in large projects and has no time test.
+- Pending user authorization, not run: the real-host test (T12) and 100 runs of the end-to-end test on Linux CI (T7).
+- Not verified on a real Claude Code: blocking with a broken hook, nested subagents, `SubagentStop` after `SubagentHandback`, and slots of resumed agents. `scripts/t12-real-host.mjs --yes` runs the two-card scenario; it spends quota.
+
 ## Status
 
 Run end to end in Claude Code 2.1.358 with real models: two parallel agents, two cards, independent review and gate. See the [CHANGELOG](https://github.com/SOCRAMbt/AI-OFFICE/blob/main/packages/ai-office-host-claudecode/CHANGELOG.md).

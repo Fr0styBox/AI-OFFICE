@@ -85,10 +85,18 @@ export function routeCard(
   const pairThreshold = options.pairRotationThreshold ?? DEFAULT_PAIR_ROTATION_THRESHOLD
 
   const all = Object.values(roster.agents).filter((a) => a.state !== "retired")
-  const free = all.filter((a) => a.currentCard === null && a.state !== "blocked")
+  // Ni el reviewer ni quien coordina implementan; con rol explícito solo sirve ese rol.
+  const free = all.filter(
+    (a) =>
+      !a.canDelegate &&
+      a.currentCard === null &&
+      a.state !== "blocked" &&
+      a.role !== "reviewer" &&
+      (!card.role || a.role === card.role),
+  )
 
-  // 1. Rol canónico del tipo de card.
-  const preferredRoles = ROLE_BY_CARD_TYPE[card.type] ?? []
+  // 1. Rol explícito del plan, o el canónico del tipo de card.
+  const preferredRoles = card.role ? [] : (ROLE_BY_CARD_TYPE[card.type] ?? [])
   let owner: RosterEntry | null =
     preferredRoles
       .map((role) => free.find((a) => a.role === role && covers(a, card)))
@@ -97,6 +105,11 @@ export function routeCard(
   let reason = owner
     ? `rol canónico del tipo ${card.type}`
     : ""
+
+  if (card.role && free[0]) {
+    owner = free[0]
+    reason = "rol explícito del plan"
+  }
 
   // 2. Mejor match por capabilities.
   if (!owner && card.requiredCapabilities.length > 0) {
@@ -145,7 +158,8 @@ export function routeCard(
 
   // Reviewer: nunca el owner, idealmente sin colaboración reciente.
   const effectiveOwnerId = owner?.id ?? card.owner
-  const candidates = all.filter((a) => a.id !== effectiveOwnerId)
+  // Quien coordina no revisa (C07).
+  const candidates = all.filter((a) => a.id !== effectiveOwnerId && !a.canDelegate)
   let reviewer = candidates.find((a) => {
     const pair = owner ? owner.helpedPeers.includes(a.id) : false
     const collabs = options.pairCollaborationCount ?? 0

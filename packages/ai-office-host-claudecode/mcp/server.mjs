@@ -3304,8 +3304,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path20) {
-      let input2 = path20;
+    function removeDotSegments(path22) {
+      let input2 = path22;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3379,11 +3379,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path20) {
-      if (path20 === "" || path20[0] === "/") {
-        return removeDotSegments(path20);
+    function removeDotSegmentsRelative(path22) {
+      if (path22 === "" || path22[0] === "/") {
+        return removeDotSegments(path22);
       }
-      const segments = path20.split("/");
+      const segments = path22.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3746,8 +3746,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path20 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path20 && path20 !== "/" ? path20 : void 0;
+        const path22 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path22 && path22 !== "/" ? path22 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -13363,10 +13363,10 @@ function patternExtensions(segment) {
   const list = match?.[1] ?? match?.[2];
   return list?.split(",").map((ext) => `.${ext.toLowerCase()}`);
 }
-async function containsCode(dir, budget) {
+async function containsCode(dir2, budget) {
   let entries;
   try {
-    entries = await fs5.readdir(dir, { withFileTypes: true });
+    entries = await fs5.readdir(dir2, { withFileTypes: true });
   } catch (err) {
     return err.code !== "ENOENT";
   }
@@ -13376,7 +13376,7 @@ async function containsCode(dir, budget) {
     if (entry.isDirectory()) {
       if (SCAN_EXCLUDES.has(entry.name))
         continue;
-      if (await containsCode(path9.join(dir, entry.name), budget))
+      if (await containsCode(path9.join(dir2, entry.name), budget))
         return true;
     } else if (!entry.isFile() || !isNonCodeFile(entry.name)) {
       return true;
@@ -13390,10 +13390,10 @@ async function patternReachesCode(projectRoot, pattern) {
   const last = segments.at(-1) ?? "";
   if (globAt === -1) {
     const target = path9.resolve(projectRoot, segments.join("/"));
-    const stat = await fs5.stat(target).catch(() => void 0);
-    if (stat?.isDirectory())
+    const stat2 = await fs5.stat(target).catch(() => void 0);
+    if (stat2?.isDirectory())
       return containsCode(target, { left: CODE_SCAN_LIMIT });
-    if (!stat && !path9.extname(last))
+    if (!stat2 && !path9.extname(last))
       return false;
     return !isNonCodeFile(last);
   }
@@ -13451,9 +13451,15 @@ function truncate(text, max) {
   return `${text.slice(0, max)}
 \u2026 [salida truncada: ${text.length - max} caracteres m\xE1s]`;
 }
-async function runTechnicalGates(projectRoot, tooling, runner = defaultRunner, scope = [], card) {
-  const code = card && await isCodeFreeCard(projectRoot, card) ? EXECUTABLE_PHASES.map((phase) => na(phase, CODE_FREE_REASON)) : await runCodePhases(projectRoot, tooling, runner);
+async function runTechnicalGates(projectRoot, tooling, runner = defaultRunner, scope = [], card, codeRoot = projectRoot) {
+  const code = card && await isCodeFreeCard(projectRoot, card) ? EXECUTABLE_PHASES.map((phase) => na(phase, CODE_FREE_REASON)) : await nameMissingTurbo(codeRoot, await runCodePhases(codeRoot, tooling, runner));
   return [...code, ...await runSecrecyAndDiff(projectRoot, tooling, runner, scope)];
+}
+async function nameMissingTurbo(root, results) {
+  const pkg = safeParse4(await readIfExists(path9.join(root, "package.json")) ?? "");
+  if (await existsFile(path9.join(root, "turbo.json")) || await existsFile(path9.join(root, "turbo.jsonc")))
+    return results;
+  return results.map((r) => r.outcome === "fail" && /(^|[\s;&|])turbo(\s|$)/.test(pkg?.scripts?.[r.phase] ?? "") ? { ...r, detail: `${r.detail} (falta turbo.json en ${root})` } : r);
 }
 async function runCodePhases(projectRoot, tooling, runner) {
   const results = [];
@@ -13538,10 +13544,10 @@ async function scanForSecrets(root, scope) {
   const roots = scope.length > 0 ? scope : ["."];
   for (const scopePath of roots) {
     const target = path9.isAbsolute(scopePath) ? scopePath : path9.join(root, scopePath);
-    const stat = await fs5.stat(target).catch(() => void 0);
-    if (!stat)
+    const stat2 = await fs5.stat(target).catch(() => void 0);
+    if (!stat2)
       continue;
-    const files = stat.isDirectory() ? await collectFiles(target) : [target];
+    const files = stat2.isDirectory() ? await collectFiles(target) : [target];
     for (const file2 of files) {
       if (!SCANNABLE_EXTENSIONS.has(path9.extname(file2).toLowerCase()))
         continue;
@@ -13573,15 +13579,15 @@ async function scanForSecrets(root, scope) {
   }
   return hits;
 }
-async function collectFiles(dir) {
+async function collectFiles(dir2) {
   const out = [];
-  const entries = await fs5.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await fs5.readdir(dir2, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.name.startsWith(".") && entry.name !== ".env")
       continue;
     if (SCAN_EXCLUDES.has(entry.name))
       continue;
-    const full = path9.join(dir, entry.name);
+    const full = path9.join(dir2, entry.name);
     if (entry.isDirectory()) {
       out.push(...await collectFiles(full));
     } else {
@@ -14150,8 +14156,8 @@ function provesNothing(file2, content) {
 async function evidenceFile(input2, ref) {
   try {
     const file2 = await fs7.realpath(path13.resolve(input2.projectRoot, ref));
-    const stat = await fs7.stat(file2);
-    if (!stat.isFile() || stat.size === 0)
+    const stat2 = await fs7.stat(file2);
+    if (!stat2.isFile() || stat2.size === 0)
       return void 0;
     const root = await fs7.realpath(input2.projectRoot);
     const office = await fs7.realpath(input2.officeDir).catch(() => path13.resolve(input2.officeDir));
@@ -14886,10 +14892,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path20) {
-  if (!path20)
+function getElementAtPath(obj, path22) {
+  if (!path22)
     return obj;
-  return path20.reduce((acc, key) => acc?.[key], obj);
+  return path22.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15229,11 +15235,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path20, issues) {
+function prefixIssues(path22, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path20);
+    iss.path.unshift(path22);
     return iss;
   });
 }
@@ -15695,16 +15701,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path20 = []) => {
+  const processError = (error63, path22 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path20, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else {
-        const fullpath = [...path20, ...issue2.path];
+        const fullpath = [...path22, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -15743,17 +15749,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path20 = []) => {
+  const processError = (error63, path22 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path20, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else {
-        const fullpath = [...path20, ...issue2.path];
+        const fullpath = [...path22, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -15792,8 +15798,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path20 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path20) {
+  const path22 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path22) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -33412,13 +33418,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path20 = ref.slice(1).split("/").filter(Boolean);
-  if (path20.length === 0) {
+  const path22 = ref.slice(1).split("/").filter(Boolean);
+  if (path22.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path20[0] === defsKey) {
-    const key = path20[1] === void 0 ? void 0 : decodeJSONPointerSegment(path20[1]);
+  if (path22[0] === defsKey) {
+    const key = path22[1] === void 0 ? void 0 : decodeJSONPointerSegment(path22[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -37533,9 +37539,9 @@ var DEFAULT_MAX_PARALLEL_AGENTS = 2;
 var StateCorruptionError = class extends Error {
   path;
   originalError;
-  constructor(message, path20, originalError) {
+  constructor(message, path22, originalError) {
     super(message);
-    this.path = path20;
+    this.path = path22;
     this.originalError = originalError;
     this.name = "StateCorruptionError";
   }
@@ -37578,8 +37584,8 @@ async function withLock(lockPath, fn, options = {}) {
         throw err;
       }
       try {
-        const stat = await fs.stat(lockPath);
-        if (Date.now() - stat.mtimeMs > staleMs) {
+        const stat2 = await fs.stat(lockPath);
+        if (Date.now() - stat2.mtimeMs > staleMs) {
           let isProcessAlive = false;
           try {
             const metaContent = await fs.readFile(path.join(lockPath, "meta.json"), "utf8");
@@ -37646,8 +37652,8 @@ async function withWxLock(lockFile, fn, options = {}) {
       const code = err.code;
       if (code === "EEXIST" || code === "EPERM" || code === "EACCES") {
         try {
-          const stat = await fs.stat(lockFile);
-          if (Date.now() - stat.mtimeMs > staleMs) {
+          const stat2 = await fs.stat(lockFile);
+          if (Date.now() - stat2.mtimeMs > staleMs) {
             await fs.rm(lockFile, { force: true }).catch((err2) => log.warn("rm stale wx-lock failed", { error: String(err2) }));
             continue;
           }
@@ -37881,11 +37887,11 @@ var Bus = class {
   }
   /** Ids que este agente ya acknowledgeo. */
   async ackedIds(agentId) {
-    const dir = this.ackDir(agentId);
+    const dir2 = this.ackDir(agentId);
     const out = /* @__PURE__ */ new Set();
     let files;
     try {
-      files = await fs3.readdir(dir);
+      files = await fs3.readdir(dir2);
     } catch {
       return out;
     }
@@ -37908,10 +37914,10 @@ var Bus = class {
       log3.warn("ack con messageId no seguro, ignorado", { agentId, messageId });
       return;
     }
-    const dir = this.ackDir(agentId);
-    await fs3.mkdir(dir, { recursive: true });
+    const dir2 = this.ackDir(agentId);
+    await fs3.mkdir(dir2, { recursive: true });
     const ack = { messageId: safe, agentId, ackedAt: nowIso(this.clock) };
-    await writeJsonAtomic(path3.join(dir, `${safe}.ack`), ack);
+    await writeJsonAtomic(path3.join(dir2, `${safe}.ack`), ack);
   }
   /** Confirma varios mensajes. */
   async ackMany(agentId, messageIds) {
@@ -38172,8 +38178,8 @@ var LeaseStore = class {
   dir;
   limits;
   clock;
-  constructor(dir, limits, clock = Date.now) {
-    this.dir = dir;
+  constructor(dir2, limits, clock = Date.now) {
+    this.dir = dir2;
     this.limits = limits;
     this.clock = clock;
   }
@@ -38769,14 +38775,14 @@ async function scanCatalog(options) {
   const divisions = options.divisions?.length ? options.divisions : allDivisions.filter((d) => !NON_CODE_DIVISIONS.has(d) && !d.startsWith("."));
   const out = [];
   for (const division of divisions) {
-    const dir = path5.join(options.root, division);
-    const files = await listFiles(dir);
+    const dir2 = path5.join(options.root, division);
+    const files = await listFiles(dir2);
     for (const file2 of files) {
       if (!file2.endsWith(".md"))
         continue;
       if (/^(readme|changelog|contributing|license|security|pull_request)/i.test(file2))
         continue;
-      const full = path5.join(dir, file2);
+      const full = path5.join(dir2, file2);
       const content = await readText(full);
       if (!content)
         continue;
@@ -38810,8 +38816,8 @@ async function scanCatalog(options) {
   }
   return out;
 }
-async function loadDynamicAgents(projectRoot, dir = path5.join(".opencode", "agents")) {
-  const agentsDir = path5.join(projectRoot, dir);
+async function loadDynamicAgents(projectRoot, dir2 = path5.join(".opencode", "agents")) {
+  const agentsDir = path5.join(projectRoot, dir2);
   const out = [];
   try {
     const files = await listFiles(agentsDir);
@@ -38841,7 +38847,7 @@ async function loadDynamicAgents(projectRoot, dir = path5.join(".opencode", "age
         description,
         vibe: data.vibe ?? "",
         division: "factory",
-        path: path5.join(dir, file2),
+        path: path5.join(dir2, file2),
         capabilities,
         missions,
         deliverables,
@@ -39468,13 +39474,13 @@ function generateAgentBody(displayName, role, capabilities, mission, failureMode
   ];
   return sections.join("\n");
 }
-async function createPersistentAgent(projectRoot, input2, dir = path6.join(".opencode", "agents")) {
+async function createPersistentAgent(projectRoot, input2, dir2 = path6.join(".opencode", "agents")) {
   const displayName = input2.displayName ?? titleize2(input2.role);
   const capabilities = input2.capabilities.length > 0 ? input2.capabilities : [...capabilityTokens(input2.role)];
   const mission = input2.mission ?? `Resolver el trabajo que se te asigne en esta corrida.`;
   const failureModes = input2.failureModes ?? defaultFailureModes(input2.role);
   const slug = agentSlugFromRole(input2.role);
-  const agentsDir = path6.join(projectRoot, dir);
+  const agentsDir = path6.join(projectRoot, dir2);
   await ensureDir(agentsDir);
   const filePath = path6.join(agentsDir, `${slug}.md`);
   const description = `${displayName} \u2014 ${capabilities.slice(0, 5).join(", ") || "especialista de la oficina"}`;
@@ -39514,17 +39520,17 @@ function defaultSkillRoots(home = os.homedir(), projectDir2) {
 }
 function discoverSkills(roots = defaultSkillRoots()) {
   const found = /* @__PURE__ */ new Map();
-  for (const { dir, plugin } of roots) {
+  for (const { dir: dir2, plugin } of roots) {
     let entries;
     try {
-      entries = readdirSync(dir).sort();
+      entries = readdirSync(dir2).sort();
     } catch {
       continue;
     }
     for (const entry of entries) {
       let content;
       try {
-        content = readFileSync(path7.join(dir, entry, "SKILL.md"), "utf8");
+        content = readFileSync(path7.join(dir2, entry, "SKILL.md"), "utf8");
       } catch {
         continue;
       }
@@ -40001,10 +40007,14 @@ function routeCard(card, roster, catalog = [], options = {}) {
   const rotationThreshold = options.rotationThreshold ?? DEFAULT_ROTATION_THRESHOLD;
   const pairThreshold = options.pairRotationThreshold ?? DEFAULT_PAIR_ROTATION_THRESHOLD;
   const all = Object.values(roster.agents).filter((a) => a.state !== "retired");
-  const free = all.filter((a) => a.currentCard === null && a.state !== "blocked");
-  const preferredRoles = ROLE_BY_CARD_TYPE[card.type] ?? [];
+  const free = all.filter((a) => !a.canDelegate && a.currentCard === null && a.state !== "blocked" && a.role !== "reviewer" && (!card.role || a.role === card.role));
+  const preferredRoles = card.role ? [] : ROLE_BY_CARD_TYPE[card.type] ?? [];
   let owner = preferredRoles.map((role) => free.find((a) => a.role === role && covers(a, card))).find((a) => !!a) ?? null;
   let reason = owner ? `rol can\xF3nico del tipo ${card.type}` : "";
+  if (card.role && free[0]) {
+    owner = free[0];
+    reason = "rol expl\xEDcito del plan";
+  }
   if (!owner && card.requiredCapabilities.length > 0) {
     const match = matchCapabilities(catalog, card.requiredCapabilities);
     if (match && isRelatedMatch(match, card.requiredCapabilities)) {
@@ -40035,7 +40045,7 @@ function routeCard(card, roster, catalog = [], options = {}) {
     }
   }
   const effectiveOwnerId = owner?.id ?? card.owner;
-  const candidates = all.filter((a) => a.id !== effectiveOwnerId);
+  const candidates = all.filter((a) => a.id !== effectiveOwnerId && !a.canDelegate);
   let reviewer = candidates.find((a) => {
     const pair = owner ? owner.helpedPeers.includes(a.id) : false;
     const collabs = options.pairCollaborationCount ?? 0;
@@ -40298,8 +40308,8 @@ function hasState(officeDir) {
     return false;
   }
 }
-function locateOffice(dir) {
-  let current = path11.resolve(dir);
+function locateOffice(dir2) {
+  let current = path11.resolve(dir2);
   while (!isUnsafeRoot(current)) {
     if (hasState(path11.join(current, ".oficina")))
       return current;
@@ -40385,8 +40395,8 @@ var log4 = logger("oficina:stores");
 var EvidenceStore = class {
   dir;
   options;
-  constructor(dir, options = {}) {
-    this.dir = dir;
+  constructor(dir2, options = {}) {
+    this.dir = dir2;
     this.options = options;
   }
   file(cardId) {
@@ -40500,7 +40510,8 @@ function issueTicket(office, input2) {
     return ticket;
   });
 }
-function joinTicket(office, sessionId, ticketId) {
+async function joinTicket(office, sessionId, ticketId) {
+  await claimForTicket(office, ticketId);
   return office.runUnderLock(async (state) => {
     const ticket = liveTicket(state, ticketId);
     if (!ticket)
@@ -40514,6 +40525,23 @@ function joinTicket(office, sessionId, ticketId) {
     await office.saveState(state);
     return state.sessions[sessionId];
   });
+}
+async function claimForTicket(office, ticketId) {
+  const state = await office.loadState();
+  const ticket = liveTicket(state, ticketId);
+  if (!ticket || ticket.kind !== "work" || !ticket.cardId)
+    return;
+  const card = state.cards[ticket.cardId];
+  if (!card)
+    throw new Error(`no existe la card ${ticket.cardId}`);
+  if (card.owner && card.owner !== ticket.agentId) {
+    throw new Error(`la card ${card.id} pertenece a ${card.owner}, no a ${ticket.agentId}`);
+  }
+  if (card.state !== "todo" && card.state !== "rework")
+    return;
+  const claimed = await office.claimCard(state, ticket.agentId, card.id);
+  if (!claimed.ok)
+    throw new Error(claimed.reason);
 }
 
 // ../ai-office-core/dist/desk/guard.js
@@ -40652,9 +40680,9 @@ var Office = class {
   }
   /** Descarta la cuarentena: el usuario pidió explícitamente una corrida nueva. */
   async discardCorruptState() {
-    const dir = path16.dirname(this.paths.statePath);
+    const dir2 = path16.dirname(this.paths.statePath);
     for (const file2 of await this.corruptStateFiles()) {
-      await fs9.rename(path16.join(dir, file2), path16.join(dir, `discarded-${file2}`));
+      await fs9.rename(path16.join(dir2, file2), path16.join(dir2, `discarded-${file2}`));
     }
   }
   /**
@@ -41080,15 +41108,15 @@ var Office = class {
     const currentRoster = roster ?? await this.loadRoster(runId);
     const entry = await this.rosterStore.upsert(currentRoster, ficha, "deployed");
     await this.saveRoster(currentRoster);
-    const dir = path16.join(this.paths.fichasDir, ficha.id);
-    await ensureDir(dir);
+    const dir2 = path16.join(this.paths.fichasDir, ficha.id);
+    await ensureDir(dir2);
     const target = card ?? PLACEHOLDER_CARD(ficha.id);
     const briefing = this.buildBriefing(ficha, target, currentRoster, state);
     for (const artifact of briefing.artifacts) {
-      await writeAtomic(path16.join(dir, artifact.filename), artifact.content);
+      await writeAtomic(path16.join(dir2, artifact.filename), artifact.content);
     }
-    await writeAtomic(path16.join(dir, "briefing.md"), renderBriefing(briefing));
-    entry.fichaPath = path16.join(dir, "ficha.md");
+    await writeAtomic(path16.join(dir2, "briefing.md"), renderBriefing(briefing));
+    entry.fichaPath = path16.join(dir2, "ficha.md");
     await this.saveRoster(currentRoster);
     return entry;
   }
@@ -41109,12 +41137,15 @@ var Office = class {
       }
       if (options?.objective)
         freshState.objective = options.objective;
+      if (options?.root)
+        freshState.gateRoot = options.root;
       for (const [index, raw] of cards.entries()) {
         const id = raw.id ?? `T-${String(index).padStart(2, "0")}`;
         const card = {
           id,
           title: raw.title,
           type: raw.type,
+          ...raw.role ? { role: roleSlug(raw.role) } : {},
           state: "todo",
           owner: null,
           reviewer: null,
@@ -41248,6 +41279,7 @@ var Office = class {
       coordinator,
       decisions: takeovers,
       reservationLedger: void 0,
+      gateRoot: void 0,
       reservations: void 0,
       tickets: void 0
     });
@@ -41346,6 +41378,8 @@ var Office = class {
       agentId,
       cardId,
       released: void 0,
+      // Otra card es otra entrega.
+      ...existing && existing.cardId !== cardId ? { assistOrdered: void 0 } : {},
       updatedAt: nowIso(this.options.clock),
       autoResumes: existing?.autoResumes ?? 0
     };
@@ -41471,6 +41505,26 @@ var Office = class {
   endSession(state, sessionId) {
     delete state.sessions[sessionId];
   }
+  /**
+   * Retira el asiento de una sesión que terminó. Un worker que entregó conserva
+   * identidad, bus y mesa como ayudante (C13): sin cupo y sin escritura.
+   * Cualquier otro asiento se borra.
+   */
+  retireSeat(state, sessionId) {
+    const seat = state.sessions[sessionId];
+    if (!seat)
+      return Promise.resolve();
+    const cardState = seat.cardId ? state.cards[seat.cardId]?.state : void 0;
+    const delivered = (seat.kind ?? "work") === "work" && (cardState === "review" || cardState === "done");
+    if (delivered) {
+      state.sessions[sessionId] = { ...seat, kind: "help", released: true, updatedAt: nowIso(this.options.clock) };
+    } else {
+      this.endSession(state, sessionId);
+    }
+    if ((seat.kind ?? "work") !== "work" || !seat.cardId)
+      return Promise.resolve();
+    return this.leases.release(seat.cardId, seat.agentId).then(() => void 0, (error62) => log5.warn("no se pudo liberar el lease", { card: seat.cardId, error: String(error62) }));
+  }
   /** Card en curso de una sesión. */
   sessionCard(state, sessionId) {
     const binding = state.sessions[sessionId];
@@ -41500,8 +41554,8 @@ var Office = class {
   }
   /** Escribe el artefacto de bloqueo con el historial de intentos. */
   async writeBlockedArtifact(cardId, reason, history) {
-    const dir = cardDir(this.paths, cardId);
-    await ensureDir(dir);
+    const dir2 = cardDir(this.paths, cardId);
+    await ensureDir(dir2);
     const lines = [
       `# ${cardId} \u2014 BLOCKED_ESCALATED`,
       "",
@@ -41520,7 +41574,7 @@ var Office = class {
       "- Para rearmar: revisar `review.md`/`gates.md`, corregir la causa ra\xEDz y reasignar con `oficina_assign` tras un replan.",
       "- No reintentar con el mismo error: el fingerprint demuestra que ya se intent\xF3 `n` veces."
     ];
-    await writeAtomic(path16.join(dir, "blocked.md"), lines.join("\n"));
+    await writeAtomic(path16.join(dir2, "blocked.md"), lines.join("\n"));
   }
   /** Valida que el agente exista en el roster. */
   assertAgentInRoster(roster, agentId) {
@@ -41594,6 +41648,11 @@ var Office = class {
         Object.assign(state, freshState);
         return { ok: false, reason: `la card ${cardId} est\xE1 en estado ${card.state}, no se puede reclamar` };
       }
+      const pending = card.state === "in_progress" ? [] : pendingDependencies(freshState, card);
+      if (pending.length > 0) {
+        Object.assign(state, freshState);
+        return { ok: false, reason: `la card ${cardId} tiene dependencias sin terminar: ${pending.join(", ")}` };
+      }
       const lease = await this.leases.acquire(cardId, agentId);
       if (!lease) {
         Object.assign(state, freshState);
@@ -41650,15 +41709,15 @@ var Office = class {
           return bindingCheck;
         }
       }
-      const dir = cardDir(this.paths, cardId);
-      await ensureDir(dir);
-      await writeAtomic(path16.join(dir, "handoff.md"), payload.handoff);
+      const dir2 = cardDir(this.paths, cardId);
+      await ensureDir(dir2);
+      await writeAtomic(path16.join(dir2, "handoff.md"), payload.handoff);
       if (payload.evidence) {
-        await writeAtomic(path16.join(dir, "evidence.md"), payload.evidence);
+        await writeAtomic(path16.join(dir2, "evidence.md"), payload.evidence);
       } else {
-        const hasEvidence = await readText(path16.join(dir, "evidence.md"));
+        const hasEvidence = await readText(path16.join(dir2, "evidence.md"));
         if (!hasEvidence) {
-          await writeAtomic(path16.join(dir, "evidence.md"), `# Evidencia \u2014 ${cardId}
+          await writeAtomic(path16.join(dir2, "evidence.md"), `# Evidencia \u2014 ${cardId}
 
 (pendiente: el owner no adjunt\xF3 evidencia)
 `);
@@ -41722,9 +41781,10 @@ var Office = class {
         };
       }
       card.reviewer = reviewerId;
-      const dir = cardDir(this.paths, cardId);
-      await ensureDir(dir);
-      await writeAtomic(path16.join(dir, "review.md"), payload.review);
+      const dir2 = cardDir(this.paths, cardId);
+      await ensureDir(dir2);
+      await writeAtomic(path16.join(dir2, "review.md"), payload.review);
+      const owner = card.owner;
       if (verdict === "approved") {
         recordApproval(card, payload.reason ?? "sin observaciones");
         card.approval = { by: reviewerId, at: nowIso(this.options.clock) };
@@ -41734,6 +41794,25 @@ var Office = class {
       }
       delete card.approval;
       recordRejection(card, payload.reason ?? "sin motivo declarado");
+      const findings = path16.join(dir2, `findings-${card.rejections}.md`);
+      await writeAtomic(findings, `# ${payload.reason ?? "sin motivo declarado"}
+
+${payload.review}
+`);
+      if (owner) {
+        await this.bus.send(CHANNELS.peer, {
+          from: reviewerId,
+          to: [owner],
+          kind: "NOTICE",
+          subject: cardId,
+          body: {
+            rejected: true,
+            reason: payload.reason ?? "sin motivo declarado",
+            findings: payload.review,
+            file: path16.relative(this.paths.projectRoot, findings).replace(/\\/g, "/")
+          }
+        });
+      }
       const failure2 = recordFailure(card, payload.reason ?? "rechazado por el reviewer");
       try {
         await recordFailureFingerprint(this.paths.officeDir, cardId, failure2.verdict.fingerprint, payload.reason ?? "rechazado por el reviewer");
@@ -41829,21 +41908,25 @@ var Office = class {
     const card = state.cards[cardId];
     if (!card)
       throw new Error(`no existe la card ${cardId}`);
-    const tooling = await detectTooling(this.paths.projectRoot);
+    const codeRoot = path16.resolve(this.paths.projectRoot, state.gateRoot ?? ".");
+    const tooling = {
+      ...await detectTooling(codeRoot),
+      hasGit: (await detectTooling(this.paths.projectRoot)).hasGit
+    };
     const hasGlobal = card.scope.mayTouch.some((s) => s.trim() === "**");
     let scope = hasGlobal ? ["."] : card.scope.mayTouch.map((s) => s.replace(/\/?\*\*.*$/, "").replace(/\/?\*.*$/, "").trim()).filter(Boolean);
     if (scope.length === 0 && card.scope.mayTouch.length > 0) {
       scope = ["."];
     }
     const runner = this.options.runner;
-    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope, card);
+    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope, card, codeRoot);
     const security = await runSecurityGate(this.paths.projectRoot, scope, runner);
     const requirements = await this.runRequirementGate(card);
     const result = consolidate(cardId, technical, security, requirements);
-    const dir = cardDir(this.paths, cardId);
-    await ensureDir(dir);
+    const dir2 = cardDir(this.paths, cardId);
+    await ensureDir(dir2);
     const { renderGate: renderGate2 } = await Promise.resolve().then(() => (init_gates(), gates_exports));
-    await writeAtomic(path16.join(dir, "gates.md"), renderGate2(result));
+    await writeAtomic(path16.join(dir2, "gates.md"), renderGate2(result));
     try {
       await recordGateOutcome(this.paths.officeDir, cardId, technical.map((t) => ({ phase: t.phase, outcome: t.outcome, exitCode: t.exitCode ?? null, output: t.output })));
     } catch {
@@ -42117,6 +42200,12 @@ Alcance permitido: ${JSON.stringify(nextCard.scope.mayTouch)}`;
     return null;
   }
 };
+function pendingDependencies(state, card) {
+  return (card.dependsOn ?? []).filter((dep) => state.cards[dep]?.state !== "done");
+}
+function roleSlug(role) {
+  return role.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
 function PLACEHOLDER_CARD(agentId) {
   return {
     id: "sin-card",
@@ -42272,12 +42361,12 @@ async function auditRepo(projectRoot) {
 async function loadTraits(projectRoot, tags) {
   const tagSet = new Set(tags);
   const out = [];
-  const dir = await resolveTraitDir(projectRoot);
+  const dir2 = await resolveTraitDir(projectRoot);
   for (const meta3 of TRAITS) {
     const hit = meta3.tags.some((t) => tagSet.has(t)) || tagSet.has(meta3.id);
     if (!hit)
       continue;
-    const raw = await readText(path17.join(dir, meta3.file));
+    const raw = await readText(path17.join(dir2, meta3.file));
     if (!raw)
       continue;
     const body = raw.replace(/```/g, "` ` `").trim();
@@ -42443,8 +42532,8 @@ async function findGitRoot(start) {
   let current = path18.resolve(start);
   for (; ; ) {
     try {
-      const stat = await fs11.stat(path18.join(current, ".git"));
-      if (stat)
+      const stat2 = await fs11.stat(path18.join(current, ".git"));
+      if (stat2)
         return current;
     } catch {
     }
@@ -42454,11 +42543,11 @@ async function findGitRoot(start) {
     current = parent;
   }
 }
-async function isProjectRoot(dir) {
+async function isProjectRoot(dir2) {
   for (const marker of ["package.json", ".git"]) {
     try {
-      const stat = await fs11.stat(path18.join(dir, marker));
-      if (stat)
+      const stat2 = await fs11.stat(path18.join(dir2, marker));
+      if (stat2)
         return true;
     } catch {
     }
@@ -42469,10 +42558,10 @@ async function materializeAgent(projectRoot, ficha, briefing, factoryMeta, agent
   const resolvedRoot = path18.resolve(projectRoot);
   const looksLikeProject = await isProjectRoot(resolvedRoot);
   const targetRoot = looksLikeProject ? resolvedRoot : await findGitRoot(resolvedRoot) ?? resolvedRoot;
-  const dir = path18.join(targetRoot, agentsDir);
-  await ensureDir(dir);
+  const dir2 = path18.join(targetRoot, agentsDir);
+  await ensureDir(dir2);
   const name = agentNameFor(ficha.role);
-  const file2 = path18.join(dir, `${name}.md`);
+  const file2 = path18.join(dir2, `${name}.md`);
   const isFactory = ficha.source?.kind === "factory";
   const frontmatter = [
     "---",
@@ -42546,8 +42635,22 @@ async function dispatchOffice(office, state, options) {
       continue;
     if (card.owner)
       continue;
+    if (pendingDependencies(state, card).length > 0)
+      continue;
     if (liteMode && result.dispatched.length >= 1)
       break;
+    if (card.role) {
+      const primary2 = agentsDispatched < maxAgents ? await instantiate(office, roster, explicitAgent(card, options.catalog), card, options, card.requiredCapabilities, [], false, void 0, state) : void 0;
+      if (!primary2) {
+        result.unassigned.push(cardId);
+        continue;
+      }
+      agentsDispatched += 1;
+      result.dispatched.push(primary2);
+      card.owner = primary2.agentId;
+      card.reviewer = null;
+      continue;
+    }
     const panel = buildPanel(options.catalog, card.requiredCapabilities, {
       maxComplements: liteMode ? 0 : options.maxComplements,
       minCoverage: options.minCoverage
@@ -42723,6 +42826,28 @@ async function instantiateFactory(office, roster, card, options, state) {
     agentFile,
     artifacts: briefing.artifacts.map((a) => a.filename),
     isPeer: false
+  };
+}
+function explicitAgent(card, catalog) {
+  const role = card.role;
+  const known = catalog.find((a) => a.slug === role || agentNameFor(a.displayName) === agentNameFor(role));
+  if (known)
+    return { ...known, slug: role };
+  return {
+    slug: role,
+    displayName: role,
+    description: card.title,
+    vibe: "",
+    division: "factory",
+    path: "",
+    capabilities: card.requiredCapabilities,
+    missions: [`Entregar ${card.title} cumpliendo exactamente: ${card.acceptance.join("; ")}.`],
+    deliverables: ["handoff.md", "evidence.md"],
+    advanced: [],
+    rules: [],
+    sections: {},
+    sourcePrompt: "",
+    searchText: role
   };
 }
 async function instantiate(office, roster, catalogAgent, card, options, capabilities, contributes, isPeer, reused, state) {
@@ -43038,6 +43163,7 @@ function renderMesa(snapshot) {
 
 // ../ai-office-core/dist/tools/index.js
 init_fsx();
+import path19 from "node:path";
 
 // ../ai-office-core/dist/desk/policy.js
 var EVERYONE = ["coordinator", "root", "child", "work", "review", "help"];
@@ -43097,6 +43223,56 @@ function authorizeTool(caller, tool2, args) {
   return { ok: true, args: out };
 }
 
+// ../ai-office-core/dist/desk/assist.js
+var BEING_WORKED = /* @__PURE__ */ new Set(["todo", "in_progress", "rework"]);
+function waitingForSeat(state) {
+  const seated = Object.values(state.sessions).filter((s) => !s.released);
+  return state.order.filter((id) => {
+    const card = state.cards[id];
+    if (!card)
+      return false;
+    if (card.state === "review")
+      return !card.approval && !seated.some((s) => s.kind === "review" && s.cardId === card.id);
+    return card.state === "rework" && !seated.some((s) => s.agentId === card.owner);
+  }).length;
+}
+async function pickAssist(office, state, helper) {
+  if ((helper.kind ?? "work") !== "work" || state.halt)
+    return void 0;
+  if (Object.values(state.sessions).some((s) => s.agentId === helper.agentId && s.assistOrdered))
+    return void 0;
+  const sessions = Object.values(state.sessions).filter((s) => !s.released);
+  const free = (state.maxParallelAgents ?? sessions.length) - sessions.length;
+  if (waitingForSeat(state) > free)
+    return void 0;
+  const seated = new Set(sessions.filter((s) => (s.kind ?? "work") === "work").map((s) => s.agentId));
+  const assisted = /* @__PURE__ */ new Set([
+    ...helper.assisted ?? [],
+    ...Object.values(state.sessions).filter((s) => s.agentId === helper.agentId).flatMap((s) => s.assisted ?? [])
+  ]);
+  const candidates = [];
+  for (const id of state.order) {
+    const card = state.cards[id];
+    if (!card?.owner || card.owner === helper.agentId || !BEING_WORKED.has(card.state))
+      continue;
+    if (!seated.has(card.owner) || assisted.has(card.id))
+      continue;
+    const graph = await office.evidence.graph(card);
+    candidates.push({ card, owner: card.owner, missing: graph.missingMandatory.length });
+  }
+  return candidates.sort((a, b) => b.missing - a.missing)[0];
+}
+async function sendToAssist(office, helper, target) {
+  await office.bus.send(CHANNELS.peer, {
+    from: helper.agentId,
+    to: [target.owner],
+    kind: "HELP_ACCEPT",
+    subject: target.card.id,
+    body: { offer: `I finished my card and I am now helping you with ${target.card.id}.` }
+  });
+  return `AI-OFFICE: your card is delivered, but the team is not done. Help ${target.owner} with card ${target.card.id} "${target.card.title}" (${target.missing} criteria still without evidence: ${target.card.acceptance.join("; ")}). Read what it needs, do the research or verification that saves them time, and send your findings with oficina_bus action=send to ["${target.owner}"] subject="${target.card.id}". Their files stay theirs: you cannot edit them.`;
+}
+
 // ../ai-office-core/dist/tools/index.js
 function tool(input2) {
   return {
@@ -43118,13 +43294,13 @@ var cardTypeSchema = external_exports.enum([
 ]);
 function buildTools(office, hooks = {}) {
   const officeOf = (ctx) => {
-    const dir = ctx.directory?.trim();
-    if (dir) {
-      if (dir === office.paths.projectRoot)
+    const dir2 = ctx.directory?.trim();
+    if (dir2) {
+      if (dir2 === office.paths.projectRoot)
         return office;
       if (hooks.getOffice)
-        return hooks.getOffice(dir);
-      return new Office({ cwd: dir, limits: office.limits });
+        return hooks.getOffice(dir2);
+      return new Office({ cwd: dir2, limits: office.limits });
     }
     return office;
   };
@@ -43136,9 +43312,11 @@ function buildTools(office, hooks = {}) {
       description: "Guarda el plan de trabajo de la oficina: descompone el objetivo en cards con acceptance criteria verificables, scope y gate. El motor valida el plan, rutea owner y reviewer autom\xE1ticamente, y persiste el estado. Us\xE1 esto UNA vez, al inicio de la corrida. Un card = un entregable coherente; si tiene m\xE1s de 5 criterios de aceptaci\xF3n, partila.",
       args: {
         objective: external_exports.string().describe("El objetivo de la corrida, textual."),
+        root: external_exports.string().optional().describe("Subcarpeta del proyecto (relativa) donde corren build y test. Los scopes siguen siendo desde la ra\xEDz."),
         cards: external_exports.array(external_exports.object({
           title: external_exports.string().describe("Verbo + objeto. Espec\xEDfico."),
           type: cardTypeSchema.describe("Tipo de trabajo."),
+          role: external_exports.string().optional().describe("Rol expl\xEDcito para la card (slug o nombre del cat\xE1logo, o uno propio). Manda sobre el match."),
           requiredCapabilities: external_exports.array(external_exports.string()).describe("Capabilities que el agente necesita. CR\xCDTICO: us\xE1 palabras literales de las descripciones del cat\xE1logo (consultalas con oficina_brief o el skill oficina) \u2014 el matcher compara contra esas descripciones. Sin\xF3nimos inventados (ej. 'conversion' en vez de 'CRO', 'planeamiento financiero' en vez de 'FP&A') producen matches falsos o cobertura 0. Prefer\xED sustantivos t\xE9cnicos concretos: 'react', 'fp&a', 'penetration testing', 'vo2max'."),
           scope: external_exports.object({
             mayTouch: external_exports.array(external_exports.string()).describe("Globs que el agente puede tocar."),
@@ -43155,13 +43333,21 @@ function buildTools(office, hooks = {}) {
       async execute(args, ctx) {
         const off = officeOf(ctx);
         await off.init();
+        if (args.root) {
+          const target = path19.resolve(off.paths.projectRoot, args.root);
+          const inside = path19.relative(off.paths.projectRoot, target);
+          if (inside.startsWith("..") || path19.isAbsolute(inside) || !exists(path19.join(target, "."))) {
+            return { title: "Plan rechazado", output: `root debe ser una carpeta existente dentro del proyecto: ${args.root}` };
+          }
+        }
         const state = await off.loadState(args.objective);
         let updated;
         try {
           updated = await off.savePlan(state, args.cards, {
             mode: args.mode,
             maxParallelAgents: args.maxParallelAgents ?? args.maxAgents,
-            objective: args.objective
+            objective: args.objective,
+            root: args.root
           });
         } catch (error62) {
           if (error62 instanceof ActiveWorkersError)
@@ -43268,12 +43454,14 @@ function buildTools(office, hooks = {}) {
         }
         const roster = await off.loadRoster(state.runId);
         const entry = roster.agents[args.agentId];
+        const findings = card.rejections > 0 ? await readText(path19.join(cardDir(off.paths, card.id), `findings-${card.rejections}.md`)) : null;
         return {
           title: `${card.id}: ${card.title}`,
           output: [
             `**Card ${card.id}: ${card.title}** (${card.type})`,
             "",
             `**Por qu\xE9 esta:** ${reason}`,
+            ...findings ? ["", "**Hallazgos del \xFAltimo rechazo (correg\xED exactamente esto):**", findings] : [],
             "",
             "**Acceptance criteria:**",
             ...card.acceptance.map((a) => `- ${a}`),
@@ -43316,6 +43504,7 @@ function buildTools(office, hooks = {}) {
         if (!result.ok)
           return { title: "No se pudo entregar", output: result.reason };
         const card = state.cards[args.cardId];
+        const assist = await orderAssist(off, ctx.sessionID);
         return {
           title: `${args.cardId} entregada`,
           output: [
@@ -43323,7 +43512,8 @@ function buildTools(office, hooks = {}) {
             "",
             `**Revisor asignado:** ${card.reviewer ?? "(sin asignar)"}`,
             "",
-            "El revisor corre ahora. Si te rechaza, vas a recibir el motivo y una instrucci\xF3n concreta de qu\xE9 corregir."
+            "El revisor corre ahora. Si te rechaza, vas a recibir el motivo y una instrucci\xF3n concreta de qu\xE9 corregir.",
+            ...assist ? ["", assist] : []
           ].join("\n"),
           metadata: { cardId: args.cardId }
         };
@@ -43750,6 +43940,8 @@ _(id: ${m.id})_`).join("\n\n"),
             const card = postDispatch.cards[cardId];
             if (!card || !card.owner)
               continue;
+            if (card.state !== "in_progress" && pendingDependencies(postDispatch, card).length > 0)
+              continue;
             if (card.state !== "todo" && card.state !== "in_progress" && card.state !== "rework")
               continue;
             if (dispatchedKeys.has(`${card.owner}:${cardId}`))
@@ -43903,7 +44095,7 @@ _(id: ${m.id})_`).join("\n\n"),
           }
           const msg = await off.bus.send(CHANNELS.peer, {
             from: args.agentId,
-            to: args.to ?? [],
+            to: args.to ?? await askerOf(off, args.messageId),
             kind: args.kind ?? "HELP_ACCEPT",
             subject: args.cardId ?? "",
             body: args.body ? safeJson(args.body) : {},
@@ -44221,7 +44413,7 @@ ${claimed.reason}`;
             }
             const msg = await off.bus.send(CHANNELS.peer, {
               from: args.agentId,
-              to: args.to ?? [],
+              to: args.to ?? await askerOf(off, args.messageId),
               kind: args.kind,
               subject: args.cardId ?? "",
               body: args.body ? safeJson(args.body) : {},
@@ -44321,6 +44513,22 @@ Segu\xED atento al inbox y la mesa.`;
     };
   }
   return wrapped;
+  async function orderAssist(off, sessionId) {
+    if (hooks.hostAssists)
+      return void 0;
+    const state = await off.loadState();
+    const seat = state.sessions[sessionId];
+    const target = seat && await pickAssist(off, state, seat);
+    if (!seat || !target)
+      return void 0;
+    await off.runUnderLock(async (fresh) => {
+      const binding = fresh.sessions[sessionId];
+      if (binding)
+        Object.assign(binding, { assisted: [...binding.assisted ?? [], target.card.id], assistOrdered: true });
+      await off.saveState(fresh);
+    });
+    return sendToAssist(off, seat, target);
+  }
   async function callerOf(off, name, args, ctx) {
     const isChild = await hooks.isChildSession?.(ctx.sessionID) ?? false;
     const state = await off.loadState();
@@ -44346,6 +44554,16 @@ Segu\xED atento al inbox y la mesa.`;
     const delegator = Object.values(roster.agents).find((a) => a.canDelegate)?.id;
     return { ...caller, agentId: own2 ?? delegator ?? ctx.agent ?? "integrator" };
   }
+}
+async function askerOf(off, messageId) {
+  if (!messageId)
+    return [];
+  for (const channel of Object.values(CHANNELS)) {
+    const found = (await off.bus.readChannel(channel)).find((m) => m.id === messageId);
+    if (found)
+      return [found.from];
+  }
+  return [];
 }
 var denied = (reason) => ({ title: "No autorizado", output: reason });
 function safeJson(text) {
@@ -44392,8 +44610,8 @@ async function ensureIndependentReviewer(office, cardId) {
 }
 
 // src/office/registry.ts
-import path19 from "node:path";
-var AGENTS_DIR = path19.join(".oficina", "agents");
+import path20 from "node:path";
+var AGENTS_DIR = path20.join(".oficina", "agents");
 var COORDINATOR2 = "build";
 var empty = () => ({
   coordinator: null,
@@ -44426,7 +44644,7 @@ function createOffice(projectDir2) {
     }
   });
 }
-var registryFile = (office) => path19.join(office.paths.officeDir, "cc", "registry.json");
+var registryFile = (office) => path20.join(office.paths.officeDir, "cc", "registry.json");
 async function readRegistry(office) {
   const result = await readJson(registryFile(office));
   return result.ok ? { ...empty(), ...result.value } : empty();
@@ -44491,17 +44709,26 @@ async function ensureBound(office, ccAgentId, member) {
   return office.loadState();
 }
 
+// src/office/receipt.ts
+import { mkdir, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path21 from "node:path";
+var TTL_MS = 60 * 6e4;
+var dir = () => path21.join(process.env.CLAUDE_PLUGIN_DATA || path21.join(tmpdir(), "ai-office-cc"), "receipts");
+async function consumeReceipt(tool2, caller) {
+  if (!/^[0-9a-f]{32}$/.test(caller.receipt ?? "")) return false;
+  const file2 = path21.join(dir(), caller.receipt);
+  try {
+    const saved = JSON.parse(await readFile(file2, "utf8"));
+    await unlink(file2);
+    return saved.tool === tool2 && saved.session === caller.session && saved.agent === caller.agent;
+  } catch {
+    return false;
+  }
+}
+
 // src/office/tools.ts
 var CALLER_KEY = "__caller";
-var COORDINATOR_ONLY = /* @__PURE__ */ new Set([
-  "oficina_plan",
-  "oficina_dispatch",
-  "oficina_call",
-  "oficina_gate",
-  "oficina_stop",
-  "oficina_bus_cleanup"
-]);
-var WORK_ONLY = /* @__PURE__ */ new Set(["oficina_assign", "oficina_submit", "oficina_next"]);
 var OPEN = /* @__PURE__ */ new Set(["oficina_board", "oficina_status"]);
 var joinArgs = external_exports.object({
   ticket: external_exports.string().describe("The ticket id from your prompt, e.g. tk-0123456789ab.")
@@ -44515,7 +44742,7 @@ var callArgs = external_exports.object({
 function hostTools(office) {
   return {
     // A subagent session is `cc:<agent_id>`; anything else is the main session.
-    ...buildTools(office, { isChildSession: (session) => session.startsWith("cc:") }),
+    ...buildTools(office, { isChildSession: (session) => session.startsWith("cc:"), hostAssists: true }),
     oficina_join: {
       description: "Subagents only: take your seat at the office with the ticket in your prompt. Call it before any other tool.",
       args: joinArgs
@@ -44627,7 +44854,7 @@ async function callTool(projectDir2, name, raw) {
   const input2 = { ...raw ?? {} };
   const caller = input2[CALLER_KEY];
   delete input2[CALLER_KEY];
-  if (!caller?.session) {
+  if (!caller?.session || !await consumeReceipt(name, caller)) {
     return fail("AI-OFFICE hooks are not running, so the caller cannot be identified. Enable the plugin hooks (/hooks) and retry.");
   }
   const office = createOffice(projectDir2);
@@ -44660,11 +44887,6 @@ async function callTool(projectDir2, name, raw) {
     if (member && isStale(member, await office.loadState())) member = void 0;
     if (!member && !OPEN.has(name)) return fail("Join first: call oficina_join with the ticket in your prompt.");
     if (member) await ensureBound(office, caller.agent, member);
-    if (COORDINATOR_ONLY.has(name)) return fail(`${name} is for the coordinator. Ask through oficina_bus.`);
-    if (member && member.kind !== "work" && WORK_ONLY.has(name)) return fail(`A ${member.kind} seat is read-only.`);
-    if (name === "oficina_review" && (member?.kind !== "review" || input2.cardId !== member.cardId)) {
-      return fail("Only the reviewer called for this card can record its verdict.");
-    }
   } else {
     if (name === "oficina_join") return fail("The coordinator does not join; only subagents do.");
     if (name === "oficina_review") {
@@ -44686,16 +44908,44 @@ async function callTool(projectDir2, name, raw) {
       }
     }
   }
-  if (name === "oficina_call") return call(office, callArgs.parse(input2));
+  const before = await office.loadState();
+  const seat = caller.agent ? before.sessions[sessionKey(caller.agent)] : void 0;
+  const authorized = authorizeTool(
+    {
+      kind: caller.agent ? member?.kind ?? "child" : before.coordinator?.sessionId === caller.session ? "coordinator" : "root",
+      agentId: member?.agentId ?? null,
+      cardId: seat?.cardId ?? member?.cardId ?? null
+    },
+    name,
+    input2
+  );
+  if (!authorized.ok) return fail(authorized.reason);
+  const args = authorized.args;
+  if (name === "oficina_call") return call(office, callArgs.parse(args));
   const agentId = member?.agentId ?? COORDINATOR2;
-  if ("agentId" in (def.args.shape ?? {})) input2.agentId = agentId;
-  const parsed = def.args.safeParse(input2);
+  if ("agentId" in (def.args.shape ?? {})) args.agentId = agentId;
+  const parsed = def.args.safeParse(args);
   if (!parsed.success) return fail(external_exports.prettifyError(parsed.error));
   const result = await def.execute(parsed.data, {
     directory: office.paths.projectRoot,
     sessionID: caller.agent ? sessionKey(caller.agent) : caller.session,
     agent: agentId
   });
+  if (name === "oficina_plan" && (await office.loadState()).runId !== before.runId) {
+    await updateRegistry(office, (r) => {
+      r.members = {};
+      r.tickets = {};
+      r.coordinatorNotified = [];
+    });
+  }
+  const wrote = name === "oficina_bus" && (args.action === "send" || args.action === "help") || name === "oficina_mesa" && args.action === "respond";
+  if (caller.agent && wrote) {
+    const to = Array.isArray(args.to) ? args.to.map(String) : ["*"];
+    await updateRegistry(office, (r) => {
+      const sender = r.members[caller.agent];
+      if (sender) (sender.sent ??= []).push(...to);
+    });
+  }
   if (!caller.agent && name === "oficina_stop" && (await office.loadState()).coordinator?.sessionId === caller.session) {
     await updateRegistry(office, (r) => {
       r.coordinator = caller.session;
@@ -44719,7 +44969,7 @@ Independent reviewers: ${reviewers.join(", ") || "none"}` + await launchList(off
 
 // src/mcp/server.ts
 var projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-var server = new Server({ name: "ai-office", version: "5.5.0" }, { capabilities: { tools: {} } });
+var server = new Server({ name: "ai-office", version: "5.6.0" }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(projectDir) }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {

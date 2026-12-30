@@ -12,10 +12,16 @@ The user sets objectives and approves releases. AI-OFFICE runs inside, or next t
 
 | Host | Controls AI-OFFICE adds |
 |---|---|
-| OpenCode | Card scope checks, tripwire, gates, evidence, review by a second agent |
-| Claude Code | Subagent limits and a test gate, only during `/ai-office:run` |
-| Codex | None (context only) |
-| Antigravity | A stop check on existing `.oficina` state; not verified in a real host |
+| OpenCode | Desk rules in the plugin; real host behaviour partly unverified |
+| Claude Code | Desk rules through hooks and an MCP server |
+| Codex | Desk rules through hooks and an MCP server; not verified in a real host |
+| Antigravity | Desk rules through hooks and an MCP server; not verified in a real host |
+
+Hooks are guardrails, not a sandbox. Residual limits:
+
+- Writes made by an interpreter or a script file are detected afterwards at best.
+- `node -e` and similar are always treated as writes, even when they only read.
+- A host that disables or skips hooks enforces nothing. Each host README lists its own gaps.
 
 ## Threat actors
 | Actor | Motivation | Capability |
@@ -30,7 +36,7 @@ The user sets objectives and approves releases. AI-OFFICE runs inside, or next t
 
 | # | Scenario | Control | Limits |
 |---|----------|---------|--------|
-| 1 | Agent writes outside its card scope | OpenCode: path canonicalization and symlink checks block the write | Only sessions bound to a card. Unparseable shell writes are logged, not blocked. Other hosts: none |
+| 1 | Agent writes outside its card scope | Path canonicalization and symlink checks block the write; a tripwire records what slips through and the card cannot close until reverted | Interpreter writes are detected, not prevented |
 | 2 | Two agents work the same card | Exclusive lease per card; tripwire reports out-of-scope changes | OpenCode engine only. The tripwire does not revert |
 | 3 | Worker hangs | Lease expiry; circuit breaker on repeated gate failures; 10 minute timeout per gate command (9 in Claude Code) | No general timeout on worker sessions |
 | 4 | Model claims success without proof | OpenCode: gate, evidence and an approved review. Claude Code: test command must exit 0 | A weak or modified test script still passes |
@@ -39,7 +45,7 @@ The user sets objectives and approves releases. AI-OFFICE runs inside, or next t
 | 7 | Secrets in logs | Secret-scan findings are redacted | Command output is stored unredacted in `gates.md` and `gate.log` |
 | 8 | Compromised host binary | None | Use an OS-level sandbox |
 | 9 | Malicious npm dependency | Committed lockfile, `npm audit --omit=dev` in CI | Release 5.3.0 was published manually, without provenance |
-| 10 | Prompt injection | OpenCode: scope is enforced in code, not in the prompt; the reviewer id cannot equal the owner's | The engine does not prove that a second agent wrote the review: the coordinator session can file it |
+| 10 | Prompt injection | Scope and roles are enforced in code; a verdict is accepted only from a seated reviewer that is not the owner or coordinator | Relies on the host reporting identity honestly |
 
 ## Gate commands run with your privileges
 

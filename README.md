@@ -24,7 +24,7 @@ Open a new session and type `/ai-office:run fix the failing test`.
 
 <p align="center"><img src="docs/assets/demo.gif" width="900" alt="A real session: the gate fails, Claude fixes the bug, the gate passes"><br><sub>A real Claude Code session, replayed and abridged.</sub></p>
 
-> **Status:** the Claude Code office was run end to end with real models (2.1.358): two agents, two cards, independent review, gate. In OpenCode (2.6.7) the plugin loads and spawns a subagent; a full card close with a real model is not verified yet. Codex and Antigravity are beta.
+> **Status:** the Claude Code office was run end to end with real models (2.1.358): two agents, two cards, independent review, gate. In OpenCode (2.6.7) the plugin loads and spawns a subagent; a full card close with a real model is not verified yet. Codex and Antigravity have the same office, tested only against a simulated host.
 
 <div align="center">
 
@@ -53,13 +53,13 @@ Open a new session and type `/ai-office:run fix the failing test`.
 
 | Capability | Claude Code | OpenCode | Codex | Antigravity |
 |:---|:---:|:---:|:---:|:---:|
-| Refuses to call unverified work done | ✅ finish | ✅ card close | ➖ | ➖ |
-| Limits parallel agents | ✅ | ✅ | ➖ | ➖ |
-| Task cards, roles, message bus | ✅ | ✅ | ➖ | ➖ |
-| Evidence saved on disk | ✅ | ✅ | ➖ | ➖ |
+| Refuses to call unverified work done | ✅ finish | ✅ card close | 🧪 | 🧪 |
+| Limits parallel agents | ✅ | ✅ | 🧪 | 🧪 |
+| Task cards, roles, message bus | ✅ | ✅ | 🧪 | 🧪 |
+| Evidence saved on disk | ✅ | ✅ | 🧪 | 🧪 |
 | Verified in a live session | ✅ | ➖ loads and spawns | ❌ | ❌ |
 
-✅ enforced by code · ➖ instructions only or not available · ❌ not yet
+✅ enforced by code · 🧪 built and tested, not yet run in the real host · ➖ partial · ❌ not yet
 
 ---
 
@@ -146,7 +146,7 @@ Limit it to 2 parallel agents.
 
 ## Codex
 
-> **Beta.** Installs and passes package tests. Not yet verified in a live session, and it does not enforce gates like Claude Code or OpenCode.
+> **Beta.** Passes package tests against a simulated host. No step has run inside a real Codex CLI.
 
 **Install**
 
@@ -155,15 +155,15 @@ npx ai-office-cli install --platform codex --target ~
 codex plugin add ai-office@local-plugins
 ```
 
-`--target ~` installs for every project; without it the plugin goes into the current repo. If you already had a `marketplace.json`, use its name instead of `local-plugins`.
+`--target ~` installs for every project; without it the plugin goes into the current repo. If you already had a `marketplace.json`, use its name instead of `local-plugins`. Then run `/hooks` inside Codex and approve the AI-OFFICE handlers: an untrusted hook does not run.
 
-**Use.** Cards live in `.oficina/state.json` and are created by the OpenCode tools (`oficina_plan`). Trust the hook in `/hooks`. With a card there, ask:
+**Use.** Ask in plain words:
 
 ```text
-Use the ai-office skill to work card T-01.
+Use the ai-office skill to plan and run this with a team: add input validation to the signup form.
 ```
 
-You get the `ai-office` skill. Its session-start hook only adds context when an office already exists (`.oficina/state.json`); a hand-written card does not create one. The skill asks for real command output as evidence; Codex follows it, nothing forces it.
+The plugin brings the `oficina_*` tools, hooks for identity, card scope, agent limits and message delivery, and worker and reviewer agents. See [the package README](packages/ai-office-host-codex) for its limits.
 
 **Uninstall**: delete `~/.codex/plugins/ai-office` and its entry in `~/.agents/plugins/marketplace.json`.
 
@@ -171,7 +171,7 @@ You get the `ai-office` skill. Its session-start hook only adds context when an 
 
 ## Antigravity
 
-> **Beta.** Installs and passes package tests. Not yet verified in a live session, and it does not enforce gates like Claude Code or OpenCode.
+> **Beta.** Passes package tests against a simulated host. Not run in a real Antigravity app or CLI.
 
 **Install**
 
@@ -183,13 +183,13 @@ npx ai-office-cli install --platform antigravity
 npx ai-office-cli install --platform antigravity --target ~
 ```
 
-**Use.** Cards live in `.oficina/state.json` and are created by the OpenCode tools (`oficina_plan`). With a card there, ask:
+**Use.** Ask in plain words:
 
 ```text
-Use the ai-office skill to work card T-01.
+Use the ai-office skill to build this with a team.
 ```
 
-You get a skill, rules, and a `reviewer` subagent. A stop hook ships too, but it does not take effect in this flow: it needs `.oficina/state.json`, and it is not confirmed on a real Antigravity host.
+The plugin brings the `oficina_*` tools, hooks for identity, card scope, subagent tickets and message delivery, and worker and reviewer agents. Hooks fail open if Node cannot start. See [the package README](packages/ai-office-host-antigravity) for its limits.
 
 **Uninstall**: delete the `ai-office` folder in `.agents/plugins/` or `~/.gemini/config/plugins/`.
 
@@ -256,7 +256,7 @@ The agent catalog counted below is not bundled. It is read from a separate `agen
 <!-- BEGIN GENERATED: facts -->
 | | |
 |---|---|
-| **Package** | `ai-office` v5.5.0 |
+| **Package** | `ai-office` v5.6.0 |
 | **Tools** | 18 |
 | **Hooks** | 7 |
 | **Plugin API** | `@opencode/plugin@2.3.2` |

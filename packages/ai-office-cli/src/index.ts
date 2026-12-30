@@ -346,11 +346,23 @@ async function installAntigravityPlugin(targetDir: string): Promise<InstallResul
 
   await fs.mkdir(dest, { recursive: true });
 
-  const items = ['plugin.json', 'skills', 'rules', 'agents', 'hooks.json', 'scripts'];
+  // Folders that are only code: what an older version left there must not run.
+  for (const item of ['scripts', 'hooks', 'mcp']) {
+    await fs.rm(path.join(dest, item), { recursive: true, force: true });
+  }
+  const items = ['plugin.json', 'skills', 'rules', 'agents', 'hooks.json', 'scripts', 'mcp_config.json', 'hooks', 'mcp'];
   for (const item of items) {
     const src = path.join(pluginRoot, item);
     await fs.cp(src, path.join(dest, item), { recursive: true });
   }
+
+  // The host does not start the server from the plugin folder.
+  const mcpFile = path.join(dest, 'mcp_config.json');
+  const mcp = JSON.parse(await fs.readFile(mcpFile, 'utf-8')) as {
+    mcpServers: { office: { args: string[] } };
+  };
+  mcp.mcpServers.office.args = [path.join(dest, 'mcp', 'server.mjs')];
+  await fs.writeFile(mcpFile, JSON.stringify(mcp, null, 2) + '\n', 'utf-8');
 
   return {
     installedTo: dest,
@@ -367,7 +379,7 @@ async function installAntigravityPlugin(targetDir: string): Promise<InstallResul
  * Codex plugin browser discovers it (official docs: developers.openai.com
  * plugins/build/plugins — "Install a local plugin manually"):
  *   - personal: `~/.codex/plugins/ai-office/` + `~/.agents/plugins/marketplace.json`
- *   - repo:     `<target>/plugins/ai-office/`  + `<target>/.agents/plugins/marketplace.json`
+ *   - repo:     `<target>/.codex/plugins/ai-office/` + `<target>/.agents/plugins/marketplace.json`
  *
  * `source.path` is relative to the marketplace root (the dir that CONTAINS
  * `.agents/plugins/`), not to the `.agents/plugins/` folder itself.
@@ -419,11 +431,13 @@ async function installCodexPlugin(root: string): Promise<InstallResult> {
 
   await fs.mkdir(dest, { recursive: true });
 
-  const items = ['.codex-plugin', 'skills', 'hooks'];
-  for (const item of items) {
+  const { PLUGIN_ITEMS, agentsDir, installAgents } = await import('ai-office-host-codex/install');
+  for (const item of PLUGIN_ITEMS) {
     const src = path.join(pluginRoot, item);
     await fs.cp(src, path.join(dest, item), { recursive: true });
   }
+  // Codex does not load agents from a plugin. A file the user changed is kept.
+  const agents = await installAgents(pluginRoot, agentsDir(root));
 
   // Upsert the marketplace entry (create the file if it doesn't exist).
   const entry = {
@@ -444,7 +458,8 @@ async function installCodexPlugin(root: string): Promise<InstallResult> {
     nextSteps: [
       'Next:',
       `  codex plugin add ai-office@${marketplace.name}`,
-      '  Then open Codex and trust the ai-office hook in /hooks.',
+      '  Then open Codex and trust the nine ai-office hooks in /hooks.',
+      ...agents.skipped.map((file) => `  Kept your own file, not replaced: ${file}`),
     ],
   };
 }

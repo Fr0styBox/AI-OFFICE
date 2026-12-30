@@ -23,11 +23,12 @@ export interface Helper {
 
 /** Cards esperando un asiento: un reviewer por lanzar o un rework sin nadie. */
 function waitingForSeat(state: OfficeState): number {
-  const seated = Object.values(state.sessions)
+  const seated = Object.values(state.sessions).filter((s) => !s.released)
   return state.order.filter((id) => {
     const card = state.cards[id]
     if (!card) return false
-    if (card.state === "review") return !card.approval && !seated.some((s) => s.cardId === card.id)
+    // El asiento del autor no cuenta: la card en review espera a su reviewer.
+    if (card.state === "review") return !card.approval && !seated.some((s) => s.kind === "review" && s.cardId === card.id)
     return card.state === "rework" && !seated.some((s) => s.agentId === card.owner)
   }).length
 }
@@ -38,16 +39,24 @@ function waitingForSeat(state: OfficeState): number {
  */
 export async function pickAssist(office: Office, state: OfficeState, helper: Helper): Promise<Assist | undefined> {
   if ((helper.kind ?? "work") !== "work" || state.halt) return undefined
-  const sessions = Object.values(state.sessions)
+  if (Object.values(state.sessions).some((s) => s.agentId === helper.agentId && s.assistOrdered)) return undefined
+  const sessions = Object.values(state.sessions).filter((s) => !s.released)
   const free = (state.maxParallelAgents ?? sessions.length) - sessions.length
   if (waitingForSeat(state) > free) return undefined
 
   const seated = new Set(sessions.filter((s) => (s.kind ?? "work") === "work").map((s) => s.agentId))
+  // Lo que el core ya ordenó (en submit) no se vuelve a ordenar desde el host.
+  const assisted = new Set([
+    ...(helper.assisted ?? []),
+    ...Object.values(state.sessions)
+      .filter((s) => s.agentId === helper.agentId)
+      .flatMap((s) => s.assisted ?? []),
+  ])
   const candidates: Assist[] = []
   for (const id of state.order) {
     const card = state.cards[id]
     if (!card?.owner || card.owner === helper.agentId || !BEING_WORKED.has(card.state)) continue
-    if (!seated.has(card.owner) || helper.assisted?.includes(card.id)) continue
+    if (!seated.has(card.owner) || assisted.has(card.id)) continue
     const graph = await office.evidence.graph(card)
     candidates.push({ card, owner: card.owner, missing: graph.missingMandatory.length })
   }

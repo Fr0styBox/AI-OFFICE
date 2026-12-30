@@ -154,8 +154,9 @@ describe('plugin hooks', () => {
   it('SessionStart emits the Codex output schema and reads event.cwd', () => {
     mkdirSync(path.join(project, '.oficina'))
     writeFileSync(path.join(project, '.oficina', 'state.json'), JSON.stringify({ runId: 'run-9', cards: {} }))
-    const r = spawnSync(process.execPath, [path.join(pkgDir, 'hooks', 'session_start.mjs')], {
-      cwd: tmp(), input: JSON.stringify({ cwd: project, hook_event_name: 'SessionStart' }), encoding: 'utf-8',
+    const r = spawnSync(process.execPath, [path.join(pkgDir, 'hooks', 'desk.mjs'), '--handler=session-start'], {
+      cwd: tmp(), input: JSON.stringify({ cwd: project, hook_event_name: 'SessionStart', session_id: 's' }), encoding: 'utf-8',
+      env: { ...process.env, AI_OFFICE_CODEX_DATA: tmp() },
     })
     const out = JSON.parse(r.stdout)
     expect(Object.keys(out)).toEqual(['hookSpecificOutput'])
@@ -169,6 +170,7 @@ describe('plugin hooks', () => {
     const config = JSON.parse(readFileSync(path.join(root, 'hooks', 'hooks.json'), 'utf-8'))
     // Codex substitutes ${PLUGIN_ROOT} textually and runs the string through the shell.
     const command: string = config.hooks.SessionStart[0].hooks[0].command.replace('${PLUGIN_ROOT}', root)
-    expect(() => execSync(command, { input: '{}', stdio: ['pipe', 'pipe', 'pipe'] })).not.toThrow()
+    const env = { ...process.env, AI_OFFICE_CODEX_DATA: tmp() }
+    expect(() => execSync(command, { input: JSON.stringify({ cwd: tmp(), session_id: 's' }), env, stdio: ['pipe', 'pipe', 'pipe'] })).not.toThrow()
   })
 })

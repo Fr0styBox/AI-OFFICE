@@ -1,6 +1,6 @@
 {
   "name": "ai-office-host-codex",
-  "version": "5.5.0",
+  "version": "5.6.0",
   "description": "Codex plugin and adapter for AI-OFFICE (beta, not verified against a real Codex CLI)",
   "type": "module",
   "main": "./dist/CodexAdapter.js",
@@ -10,27 +10,36 @@
     "LICENSE",
     ".codex-plugin",
     "skills",
-    "hooks"
+    "hooks",
+    "mcp",
+    ".mcp.json",
+    "agents"
   ],
   "types": "./dist/CodexAdapter.d.ts",
   "exports": {
     ".": {
       "types": "./dist/CodexAdapter.d.ts",
       "import": "./dist/CodexAdapter.js"
+    },
+    "./install": {
+      "types": "./dist/install.d.ts",
+      "import": "./dist/install.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle.mjs",
     "dev": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "ai-office-core": "5.5.0"
+    "ai-office-core": "5.6.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5"
   },

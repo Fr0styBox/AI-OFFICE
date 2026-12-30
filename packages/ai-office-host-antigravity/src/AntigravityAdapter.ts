@@ -156,6 +156,10 @@ export class AntigravityAdapter implements HostAdapter {
               : `agy returned ${output ? 'output that is not a JSON envelope' : 'no output'} (exit code ${exitCode})`),
         );
       }
+      // Headless mode denies what needs approval and still reports success.
+      // The wording of that warning is not documented; matched loosely.
+      const denied = /^.*(permission denied|denied in headless|requires approval|auto-?denied).*$/im.exec(errorOutput);
+      if (denied) return failed(`agy denied an action that needed approval: ${denied[0].trim()}`);
       session.succeeded = true;
       return { text: session.lastResult, status: 'active', usage: session.lastUsage };
     } catch (error) {
@@ -214,8 +218,12 @@ export class AntigravityAdapter implements HostAdapter {
       lastUsage: { input: 0, output: 0, total: 0 },
       succeeded: false,
     });
-    if (config.prompt) await this.promptSession(subagentId, config.prompt, { systemPrompt: config.systemPrompt });
-    return { sessionId: subagentId, name: config.name, status: 'starting', createdAt: new Date().toISOString() };
+    let status: Subagent['status'] = 'starting';
+    if (config.prompt) {
+      const result = await this.promptSession(subagentId, config.prompt, { systemPrompt: config.systemPrompt });
+      status = result.status === 'failed' ? 'failed' : 'completed';
+    }
+    return { sessionId: subagentId, name: config.name, status, createdAt: new Date().toISOString() };
   }
 
   async getSubagentResult(subagentId: string): Promise<SubagentResult> {

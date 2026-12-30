@@ -188,6 +188,8 @@ export interface Card {
   owner: string | null
   /** Id del agente revisor. Distinto del owner por invariante. */
   reviewer: string | null
+  /** Rol pedido en el plan: manda sobre el catálogo (M1). */
+  role?: string
   /** Capabilities que la card requiere. */
   requiredCapabilities: string[]
   scope: {
@@ -372,6 +374,8 @@ export type RunStatus =
 
 export interface OfficeState {
   version: number
+  /** Subproyecto (relativo) donde corren los gates de código. */
+  gateRoot?: string
   runId: string
   objective: string
   createdAt: string
@@ -454,6 +458,8 @@ export interface OfficeState {
 }
 
 export interface SessionBinding {
+  /** El core ya le ordenó ayudar al entregar: ningún hook saca otra orden. */
+  assistOrdered?: boolean
   /** Id de agente. */
   agentId: string
   /** Card en curso de esa sesiÃƒÂ³n. */

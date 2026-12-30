@@ -329,13 +329,28 @@ export async function runTechnicalGates(
   runner: CommandRunner = defaultRunner,
   scope: string[] = [],
   card?: Pick<Card, "type" | "scope">,
+  /** Subproyecto donde corren build y test (\`oficina_plan root\`). */
+  codeRoot: string = projectRoot,
 ): Promise<GatePhaseResult[]> {
   // Secretos y diff corren siempre: solo se saltan las fases que ejecutan código.
   const code =
     card && (await isCodeFreeCard(projectRoot, card))
       ? EXECUTABLE_PHASES.map((phase) => na(phase, CODE_FREE_REASON))
-      : await runCodePhases(projectRoot, tooling, runner)
+      : await nameMissingTurbo(codeRoot, await runCodePhases(codeRoot, tooling, runner))
   return [...code, ...(await runSecrecyAndDiff(projectRoot, tooling, runner, scope))]
+}
+
+/** Un script con turbo sin turbo.json falla por eso: el motivo lo nombra. */
+async function nameMissingTurbo(root: string, results: GatePhaseResult[]): Promise<GatePhaseResult[]> {
+  const pkg = safeParse((await readIfExists(path.join(root, "package.json"))) ?? "") as
+    | { scripts?: Record<string, string> }
+    | undefined
+  if ((await existsFile(path.join(root, "turbo.json"))) || (await existsFile(path.join(root, "turbo.jsonc")))) return results
+  return results.map((r) =>
+    r.outcome === "fail" && /(^|[\s;&|])turbo(\s|$)/.test(pkg?.scripts?.[r.phase] ?? "")
+      ? { ...r, detail: `${r.detail} (falta turbo.json en ${root})` }
+      : r,
+  )
 }
 
 /** Build, typecheck, lint y test. */

@@ -22,12 +22,13 @@
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/office.mjs"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       },
       {
-        "matcher": "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|mcp__plugin_ai-office_office__.*",
+        "matcher": "Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Monitor|mcp__.*",
         "hooks": [
           {
             "type": "command",
@@ -35,7 +36,8 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/desk.mjs"
             ],
-            "timeout": 60
+            "timeout": 60,
+            "onFailure": "block"
           }
         ]
       }
@@ -50,6 +52,19 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/office.mjs"
             ]
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/desk.mjs"
+            ],
+            "timeout": 60
           }
         ]
       }
@@ -82,17 +97,6 @@
       }
     ],
     "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/office.mjs"
-            ]
-          }
-        ]
-      },
       {
         "hooks": [
           {

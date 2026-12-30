@@ -5,24 +5,21 @@
  * In a project without an office every event is a no-op that creates nothing.
  */
 import path from 'node:path';
-import { readFileSync, realpathSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { existsSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   CHANNELS,
+  afterCall,
   analyzeShellCommand,
-  checkScope,
+  checkCall,
   claimLaunch,
   isRunOpen,
-  matchesScope,
-  readJson,
-  writeJsonAtomic,
+  locateOffice,
   type Card,
+  type GuardCall,
   type Office,
   type OfficeState,
-  type ScopePolicy,
 } from 'ai-office-core';
-import { diffSnapshots, snapshotTree, type TripwireSnapshot } from 'ai-office-core/tripwire';
 import {
   COORDINATOR,
   TICKET_PATTERN,
@@ -39,6 +36,9 @@ import {
 } from '../office/registry.js';
 import { pickAssist, sendToAssist } from '../office/assist.js';
 import { CALLER_KEY } from '../office/tools.js';
+import { issueReceipt } from '../office/receipt.js';
+// @ts-expect-error plain ESM hook script without types
+import { handle as agentLimits } from '../../hooks/office.mjs';
 
 export interface HookInput {
   hook_event_name: string;
@@ -56,14 +56,20 @@ export type HookOutput = Record<string, unknown>;
 
 const OFFICE_TOOL = /^mcp__plugin_ai-office_office__/;
 const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
-const SHELL = new Set(['Bash', 'PowerShell']);
+const SHELL = new Set(['Bash', 'PowerShell', 'Monitor']);
 const AGENT = new Set(['Agent', 'Task']);
-/** Nobody edits engine state by hand, and a worker cannot widen its own permissions. */
-const PROTECTED_FOR_ALL = ['.oficina/**'];
-const PROTECTED_FOR_MEMBERS = ['.oficina/**', '.claude/**'];
 const MAX_MEMBER_BLOCKS = 3;
 const MAX_STOP_BLOCKS = 10;
 const CLOSED = new Set(['done', 'escalated', 'blocked_escalated']);
+const BEING_WORKED = new Set(['todo', 'in_progress', 'rework']);
+/**
+ * A foreign MCP tool is read-only only if its name is a lowercase reading verb
+ * plus words, none of which can chain or name a change. In doubt it is a write:
+ * `query` runs arbitrary SQL, `resolve` and `check_out` change things.
+ */
+const MCP_READ = /^(get|list|read|search|find|view|describe)([_-][a-z0-9]+)*$/;
+const MCP_WRITE =
+  /(^|[_-])(and|or|then|write|create|update|delete|remove|purge|replace|save|set|add|insert|edit|move|rename|send|post|put|patch|run|exec|execute|apply|upload|deploy|resolve|checkout|lock|claim|mark)([_-]|$)/;
 
 const pre = (extra: Record<string, unknown>): HookOutput => ({
   hookSpecificOutput: { hookEventName: 'PreToolUse', ...extra },
@@ -78,27 +84,47 @@ export async function handle(input: HookInput, projectDir: string): Promise<Hook
   // Identity is stamped on every office call, office or not: it is what lets the
   // server trust the caller.
   if (event === 'PreToolUse' && OFFICE_TOOL.test(tool)) {
+    const session = input.session_id;
+    const agent = input.agent_id ?? null;
+    const receipt = await issueReceipt({
+      tool: tool.replace(OFFICE_TOOL, ''),
+      toolUseId: input.tool_use_id ?? null,
+      session,
+      agent,
+    });
     return pre({
       permissionDecision: 'allow',
-      updatedInput: {
-        ...input.tool_input,
-        [CALLER_KEY]: { session: input.session_id, agent: input.agent_id ?? null },
-      },
+      updatedInput: { ...input.tool_input, [CALLER_KEY]: { session, agent, receipt } },
     });
   }
 
-  const office = createOffice(projectDir);
-  if (!(await office.openExisting().catch(() => false)) || !hasRegistry(office)) return {};
+  const office = await openOffice(projectDir);
+  if (event === 'SubagentStop') {
+    // One program decides: the slot is freed only if the desk lets the agent go.
+    const output = office ? await memberStop(office, input) : {};
+    if (output.decision !== 'block') agentLimits(input);
+    return output;
+  }
+  if (!office) return {};
 
   if (event === 'PreToolUse') {
     if (AGENT.has(tool)) return brief(office, input);
     if (FILE_TOOLS.has(tool) || SHELL.has(tool)) return guard(office, input);
+    if (tool.startsWith('mcp__')) return guardMcp(office, input);
     return {};
   }
-  if (event === 'PostToolUse') return deliver(office, input);
-  if (event === 'SubagentStop') return memberStop(office, input);
+  if (event === 'PostToolUse' || event === 'PostToolUseFailure') return deliver(office, input);
   if (event === 'Stop') return coordinatorStop(office, input);
   return {};
+}
+
+/** This project's Claude Code office, or nothing. Looks only upwards and creates nothing. */
+async function openOffice(projectDir: string): Promise<Office | undefined> {
+  // Runs after every tool of every project, so the cheap test comes first.
+  const root = locateOffice(projectDir);
+  if (!root || !existsSync(path.join(root, '.oficina', 'cc', 'registry.json'))) return undefined;
+  const office = createOffice(projectDir);
+  return (await office.openExisting().catch(() => false)) && hasRegistry(office) ? office : undefined;
 }
 
 /** Replaces a ticket line with the full briefing, so the coordinator cannot alter it. */
@@ -152,98 +178,69 @@ async function seatOf(office: Office, ccAgentId: string, bind = true): Promise<S
   return { member, card, state };
 }
 
-function targetsOf(input: HookInput): string[] {
+/** The host event as the engine guard sees it. */
+function guardCall(input: HookInput, stale = false): GuardCall {
   const args = input.tool_input ?? {};
-  if (FILE_TOOLS.has(input.tool_name!)) {
-    return [args.file_path, args.notebook_path].filter((p): p is string => typeof p === 'string');
-  }
-  return analyzeShellCommand(String(args.command ?? ''))
-    .filter((c) => !c.uncertain && c.target)
-    .map((c) => c.target);
-}
-
-async function relativeTo(root: string, target: string): Promise<string> {
-  return path.relative(root, path.resolve(root, target)).replace(/\\/g, '/');
+  const agent = input.agent_id;
+  return {
+    // An agent of an earlier run keeps no seat: card ids repeat between runs.
+    sessionId: agent ? (stale ? `stale:${agent}` : sessionKey(agent)) : input.session_id,
+    isChild: Boolean(agent),
+    callId: input.tool_use_id ?? '',
+    paths: FILE_TOOLS.has(input.tool_name ?? '')
+      ? [args.file_path, args.notebook_path].filter((p): p is string => typeof p === 'string')
+      : [],
+    command: SHELL.has(input.tool_name ?? '') ? String(args.command ?? '') : undefined,
+    cwd: input.cwd,
+  };
 }
 
 async function guard(office: Office, input: HookInput): Promise<HookOutput> {
-  const root = office.paths.projectRoot;
-  const targets = targetsOf(input);
-  const relative = await Promise.all(targets.map((t) => relativeTo(root, t)));
-
   const seat = input.agent_id ? await seatOf(office, input.agent_id) : undefined;
-  if (!seat) {
-    // A worker that has not joined has no scope yet, so it has no write access.
-    if (input.agent_type === 'ai-office:worker') return deny('join the office first (oficina_join).');
-    const hit = relative.find((r) => matchesScope(r, PROTECTED_FOR_ALL));
-    return hit ? deny(`${hit} belongs to the office engine. Use the oficina_* tools.`) : {};
-  }
-
-  const hit = relative.find((r) => matchesScope(r, PROTECTED_FOR_MEMBERS));
-  if (hit) return deny(`${hit} is protected.`);
-
-  if (seat.member.kind !== 'work') {
-    return targets.length > 0 ? deny(`a ${seat.member.kind} seat is read-only; report what you found instead.`) : {};
-  }
-  if (!seat.card) {
-    return targets.length > 0 ? deny('you have no card. Claim one with oficina_assign first.') : {};
-  }
-
-  const policy: ScopePolicy = seat.card.scope;
-  for (const target of targets) {
-    const verdict = await checkScope(root, target, policy);
-    if (!verdict.allowed) {
-      return deny(
-        `${verdict.reason} Card ${seat.card.id} allows: ${policy.mayTouch.join(', ')}. Ask the owner of that area with oficina_bus help.`,
-      );
+  const call = guardCall(input, seat ? isStale(seat.member, seat.state) : false);
+  // A worker that has not joined has no scope yet, so it has no write access.
+  if (!seat && input.agent_type === 'ai-office:worker') {
+    if (call.paths.length > 0 || analyzeShellCommand(call.command ?? '').length > 0) {
+      return deny('join the office first (oficina_join).');
     }
   }
-  if (SHELL.has(input.tool_name!)) await arm(office, input, policy.mayTouch);
-  return {};
+  const verdict = await checkCall(office, call);
+  return verdict.ok ? {} : deny(verdict.reason);
 }
 
-/* Shell commands can write through an interpreter, which no static check sees.
- * Photograph the tree before and compare after. */
-
-const snapshotFile = (office: Office, input: HookInput): string =>
-  path.join(office.paths.officeDir, 'cc', `snap-${String(input.tool_use_id).replace(/[^\w-]/g, '_')}.json`);
-
-async function arm(office: Office, input: HookInput, scope: string[]): Promise<void> {
-  if (!input.tool_use_id) return;
-  const snapshot = await snapshotTree(office.paths.projectRoot, scope);
-  await writeJsonAtomic(snapshotFile(office, input), { ...snapshot, files: [...snapshot.files] });
+/** Other MCP servers write without going through the file tools (D10). */
+async function guardMcp(office: Office, input: HookInput): Promise<HookOutput> {
+  if (!input.agent_id) return {};
+  const name = input.tool_name!.split('__').pop()!;
+  if (MCP_READ.test(name) && !MCP_WRITE.test(name)) return {};
+  if (!isRunOpen(await office.loadState()) && !(await seatOf(office, input.agent_id, false))) return {};
+  return deny(`${input.tool_name} can change things the card guard cannot see. Use Write, Edit or the shell inside your scope.`);
 }
 
-async function tripped(office: Office, input: HookInput, seat: Seat): Promise<string | undefined> {
-  if (!input.tool_use_id || !seat.card || !SHELL.has(input.tool_name ?? '')) return undefined;
-  const file = snapshotFile(office, input);
-  const saved = await readJson<Omit<TripwireSnapshot, 'files'> & { files: [string, string][] }>(file);
-  if (!saved.ok) return undefined;
-  await rm(file, { force: true });
-  const before: TripwireSnapshot = { ...saved.value, files: new Map(saved.value.files) };
-  const scope = seat.card.scope.mayTouch;
-  const after = await snapshotTree(office.paths.projectRoot, scope);
-  // Parallel agents write inside their own cards; that is not this agent leaking.
-  const others = Object.values(seat.state.cards)
-    .filter((c) => c.id !== seat.card!.id && !CLOSED.has(c.state))
-    .flatMap((c) => c.scope.mayTouch);
-  const leaked = diffSnapshots(before, after, scope).changes.filter(
-    (c) => c.outsideScope && !c.path.startsWith('.oficina/') && !matchesScope(c.path, others),
-  );
+/** A shell can write through an interpreter: compare the tree with the photo `checkCall` took. */
+async function tripped(office: Office, input: HookInput, seat: Seat | undefined): Promise<string | undefined> {
+  if (!SHELL.has(input.tool_name ?? '')) return undefined;
+  const leaked = await afterCall(office, guardCall(input));
   if (leaked.length === 0) return undefined;
-  const list = leaked.map((c) => `${c.kind} ${c.path}`).join(', ');
+  // The engine adds a parenthesized note when the photo was cut short: it is not a file.
+  const files = leaked.filter((entry) => !entry.startsWith('('));
+  const notes = leaked.filter((entry) => entry.startsWith('(')).join(' ');
+  if (files.length === 0) return `AI-OFFICE tripwire: ${notes}`;
+  const list = files.join(', ');
+  const cardId = seat?.card?.id;
   await office.bus.send(CHANNELS.peer, {
-    from: seat.member.agentId,
+    from: seat?.member.agentId ?? String(input.agent_id),
     to: [COORDINATOR],
     kind: 'NOTICE',
-    subject: seat.card.id,
+    subject: cardId ?? '-',
     body: { outOfScope: list },
   });
-  return `AI-OFFICE tripwire: that command changed files outside card ${seat.card.id}: ${list}. Revert them; the coordinator was told.`;
+  const where = cardId ? `card ${cardId}` : 'your scope';
+  return `AI-OFFICE tripwire: that command changed files outside ${where}: ${list}. Revert them; the coordinator was told.${notes ? ` ${notes}` : ''}`;
 }
 
-const context = (text: string): HookOutput => ({
-  hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text },
+const context = (event: string, text: string): HookOutput => ({
+  hookSpecificOutput: { hookEventName: event, additionalContext: text },
 });
 
 async function unread(office: Office, agentId: string) {
@@ -255,14 +252,14 @@ async function deliver(office: Office, input: HookInput): Promise<HookOutput> {
   if (OFFICE_TOOL.test(input.tool_name ?? '')) return {};
   const registry = await readRegistry(office);
   const seat = input.agent_id ? await seatOf(office, input.agent_id, false) : undefined;
-  if (input.agent_id && !seat) return {};
-  if (!input.agent_id && registry.coordinator !== input.session_id) return {};
-
   const lines: string[] = [];
-  if (seat) {
+  if (input.agent_id) {
     const warning = await tripped(office, input, seat);
     if (warning) lines.push(warning);
   }
+  const answer = () => (lines.length > 0 ? context(input.hook_event_name, lines.join('\n')) : {});
+  if (input.agent_id && !seat) return answer();
+  if (!input.agent_id && registry.coordinator !== input.session_id) return {};
 
   const agentId = seat?.member.agentId ?? COORDINATOR;
   const seen = new Set(seat ? seat.member.notified : registry.coordinatorNotified);
@@ -279,7 +276,7 @@ async function deliver(office: Office, input: HookInput): Promise<HookOutput> {
         '. Read them with oficina_bus action=receive.',
     );
   }
-  return lines.length > 0 ? context(lines.join('\n')) : {};
+  return answer();
 }
 
 /** What still keeps this member at the desk. */
@@ -316,11 +313,30 @@ async function memberStop(office: Office, input: HookInput): Promise<HookOutput>
     return { decision: 'block', reason: `AI-OFFICE: you are not done. ${reasons.join('. ')}.` };
   }
   if (reasons.length === 0) {
+    const helping = seat.state.cards[seat.member.assisted?.at(-1) ?? ''];
+    const silent =
+      helping?.owner &&
+      BEING_WORKED.has(helping.state) &&
+      !seat.state.halt &&
+      !seat.member.sent?.some((to) => to === helping.owner || to === '*');
+    if (silent && (seat.member.nagged ?? 0) < MAX_MEMBER_BLOCKS) {
+      await updateRegistry(office, (r) => {
+        const member = r.members[input.agent_id!];
+        if (member) member.nagged = (member.nagged ?? 0) + 1;
+      });
+      return {
+        decision: 'block',
+        reason: `AI-OFFICE: you have sent ${helping.owner} nothing about card ${helping.id}. Send your findings with oficina_bus action=send to ["${helping.owner}"] subject="${helping.id}".`,
+      };
+    }
     const target = await pickAssist(office, seat.state, await readRegistry(office), seat.member);
     if (target) {
       await updateRegistry(office, (r) => {
         const member = r.members[input.agent_id!];
-        if (member) (member.assisted ??= []).push(target.card.id);
+        if (!member) return;
+        (member.assisted ??= []).push(target.card.id);
+        member.sent = [];
+        member.nagged = 0;
       });
       return { decision: 'block', reason: await sendToAssist(office, seat.member, target) };
     }
@@ -375,23 +391,39 @@ async function coordinatorStop(office: Office, input: HookInput): Promise<HookOu
 }
 
 const runDirectly = (() => {
+  const script = process.argv[1] ?? '';
+  // A symlinked or 8.3 install path must not turn the hook into a silent no-op.
+  if (path.basename(script) === 'desk.mjs') return true;
   try {
-    return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url));
+    return realpathSync(script) === realpathSync(fileURLToPath(import.meta.url));
   } catch {
     return false;
   }
 })();
 
+/** A guarded call that cannot be checked is blocked; only exit 2 blocks. */
+function failClosed(input: HookInput | undefined, projectDir: string): boolean {
+  if (!input) return true;
+  if (input.hook_event_name !== 'PreToolUse') return false;
+  const tool = input.tool_name ?? '';
+  if (OFFICE_TOOL.test(tool)) return true;
+  const guarded = FILE_TOOLS.has(tool) || SHELL.has(tool) || AGENT.has(tool) || tool.startsWith('mcp__');
+  return guarded && locateOffice(projectDir) !== null;
+}
+
 if (runDirectly) {
   let input: HookInput | undefined;
+  let projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   try {
     input = JSON.parse(readFileSync(0, 'utf8')) as HookInput;
-    const output = await handle(input, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
-    process.stdout.write(JSON.stringify(output));
+    projectDir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+    const output = await handle(input, projectDir);
+    // Synchronous on purpose: nothing may be lost in a buffer at exit.
+    writeSync(1, JSON.stringify(output));
   } catch (error) {
-    process.stderr.write(`AI-OFFICE desk hook failed: ${(error as Error).message}`);
-    // Fail closed only where a failure would let a subagent write unchecked.
-    const tool = input?.tool_name ?? '';
-    process.exit(input?.hook_event_name === 'PreToolUse' && input.agent_id && (FILE_TOOLS.has(tool) || SHELL.has(tool)) ? 2 : 1);
+    writeSync(2, `AI-OFFICE desk hook failed: ${(error as Error).message}`);
+    // A crashed stop lets the agent go, so its slot must not stay taken.
+    if (input?.hook_event_name === 'SubagentStop') agentLimits(input);
+    process.exit(failClosed(input, projectDir) ? 2 : 1);
   }
 }

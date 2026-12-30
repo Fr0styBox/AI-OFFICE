@@ -1,19 +1,19 @@
 {
   "ai-office": {
     "enabled": true,
-    "SessionStart": [
+    "PreToolUse": [
       {
-        "type": "command",
-        "command": "node ./scripts/session_start.mjs",
-        "timeout": 10
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "node ./hooks/desk.mjs PreToolUse", "timeout": 15 }]
       }
     ],
-    "Stop": [
+    "PostToolUse": [
       {
-        "type": "command",
-        "command": "node ./scripts/verify.mjs",
-        "timeout": 15
+        "matcher": "run_command",
+        "hooks": [{ "type": "command", "command": "node ./hooks/desk.mjs PostToolUse", "timeout": 15 }]
       }
-    ]
+    ],
+    "PreInvocation": [{ "type": "command", "command": "node ./hooks/desk.mjs PreInvocation", "timeout": 15 }],
+    "Stop": [{ "type": "command", "command": "node ./hooks/desk.mjs Stop", "timeout": 15 }]
   }
 }

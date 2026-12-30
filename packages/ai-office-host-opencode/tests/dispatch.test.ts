@@ -213,7 +213,7 @@ describe('a directory without a run', () => {
 })
 
 describe('auto-continuation', () => {
-  it('nudges the coordinator but not a spawned worker', async () => {
+  it('nudges the coordinator about the run and a spawned worker only about its own card', async () => {
     const first = fakeContext()
     await start(first)
     await plan(first.tools)
@@ -226,9 +226,15 @@ describe('auto-continuation', () => {
     } as never
     await start(later)
 
-    await vi.waitFor(() => expect(later.ctx.session.synthetic).toHaveBeenCalled(), { timeout: 30_000 })
-    const nudged = later.ctx.session.synthetic.mock.calls.map((c) => (c[0] as { sessionID: string }).sessionID)
-    expect(nudged).toEqual(['ses_planner'])
+    await vi.waitFor(() => expect(later.ctx.session.synthetic).toHaveBeenCalledTimes(2), { timeout: 30_000 })
+    const [worker, coordinator] = later.ctx.session.synthetic.mock.calls.map(
+      (c) => c[0] as unknown as { sessionID: string; text: string },
+    )
+    expect(worker!.sessionID).toBe('ses_child1')
+    expect(worker!.text).toContain('card T-00')
+    expect(worker!.text).not.toContain('auto-continuacion')
+    expect(coordinator!.sessionID).toBe('ses_planner')
+    expect(coordinator!.text).toContain('auto-continuacion')
   })
 })
 

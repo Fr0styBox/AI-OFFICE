@@ -1,5 +1,13 @@
 # ai-office-core
 
+## 5.6.0 - 2026-12-30
+
+### Added
+- `role` per card in `oficina_plan`; findings returned on rework; one help order per delivery.
+
+### Fixed
+- Seating a worker claims its card only when dependencies are done.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

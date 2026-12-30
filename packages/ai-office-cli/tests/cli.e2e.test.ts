@@ -89,8 +89,19 @@ describe('CLI E2E (smoke)', () => {
       await expect(fs.access(path.join(dest, 'skills', 'ai-office', 'SKILL.md'))).resolves.toBeUndefined()
       await expect(fs.access(path.join(dest, 'rules', 'AGENTS.md'))).resolves.toBeUndefined()
       await expect(fs.access(path.join(dest, 'agents', 'reviewer.md'))).resolves.toBeUndefined()
-      await expect(fs.access(path.join(dest, 'scripts', 'session_start.mjs'))).resolves.toBeUndefined()
-      await expect(fs.access(path.join(dest, 'scripts', 'verify.mjs'))).resolves.toBeUndefined()
+      await expect(fs.access(path.join(dest, 'agents', 'ai-office-worker.md'))).resolves.toBeUndefined()
+      await expect(fs.access(path.join(dest, 'hooks', 'desk.mjs'))).resolves.toBeUndefined()
+      await expect(fs.access(path.join(dest, 'mcp', 'server.mjs'))).resolves.toBeUndefined()
+      // The MCP server is started by absolute path: the host's cwd is not the plugin.
+      const mcpFile = path.join(dest, 'mcp_config.json')
+      const mcp = JSON.parse(await fs.readFile(mcpFile, 'utf-8'))
+      expect(mcp.mcpServers.office.args).toEqual([path.join(dest, 'mcp', 'server.mjs')])
+
+      // Reinstalling removes what an earlier version left behind.
+      const stale = path.join(dest, 'scripts', 'verify.mjs')
+      await fs.writeFile(stale, '// old')
+      expect((await cli(['install', '--platform', 'antigravity', '--target', tmp, '--json'])).code).toBe(0)
+      await expect(fs.access(stale)).rejects.toThrow()
       // The JSON result reports where it landed.
       const jsonLine = stdout.trim().split('\n').find((l) => l.startsWith('{'))
       expect(jsonLine).toBeDefined()
@@ -110,7 +121,12 @@ describe('CLI E2E (smoke)', () => {
       await expect(fs.access(path.join(dest, '.codex-plugin', 'plugin.json'))).resolves.toBeUndefined()
       await expect(fs.access(path.join(dest, 'skills', 'ai-office', 'SKILL.md'))).resolves.toBeUndefined()
       await expect(fs.access(path.join(dest, 'hooks', 'hooks.json'))).resolves.toBeUndefined()
-      await expect(fs.access(path.join(dest, 'hooks', 'session_start.mjs'))).resolves.toBeUndefined()
+      await expect(fs.access(path.join(dest, 'hooks', 'desk.mjs'))).resolves.toBeUndefined()
+      // Without these the MCP server and the agents are not there.
+      await expect(fs.access(path.join(dest, '.mcp.json'))).resolves.toBeUndefined()
+      await expect(fs.access(path.join(dest, 'mcp'))).resolves.toBeUndefined()
+      const agents = await fs.readdir(path.join(tmp, '.codex', 'agents'))
+      expect(agents.some((f) => f.startsWith('ai-office-') && f.endsWith('.toml'))).toBe(true)
       // Personal/repo marketplace entry so the Codex plugin browser discovers it.
       const marketplace = JSON.parse(
         await fs.readFile(path.join(tmp, '.agents', 'plugins', 'marketplace.json'), 'utf-8'),

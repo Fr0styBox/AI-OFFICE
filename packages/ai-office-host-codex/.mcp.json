@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ai-office": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/server.mjs"
+      ]
+    }
+  }
+}

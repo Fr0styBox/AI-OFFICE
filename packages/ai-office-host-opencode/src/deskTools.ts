@@ -33,7 +33,8 @@ export const CALL_DESCRIPTION =
 const CALLABLE = {
   review: { states: new Set(['review']), only: 'solo se revisa una card entregada' },
   help: { states: new Set(['todo', 'in_progress', 'rework', 'blocked']), only: 'solo se ayuda en una card sin entregar' },
-  rework: { states: new Set(['rework']), only: 'solo se rehace una card rechazada' },
+  // in_progress: a card whose writer died. writerSeated() still refuses a second one.
+  rework: { states: new Set(['rework', 'in_progress']), only: 'solo se rehace una card rechazada' },
 };
 
 /** What the tool needs from the host. */
@@ -81,7 +82,7 @@ export async function callToDesk(
     if (input.purpose !== 'rework') return undefined;
     for (const [id, seat] of Object.entries(from.sessions)) {
       if (seat.cardId === card.id && (seat.kind ?? 'work') === 'work' && (await host.exists(id))) {
-        return `[OFICINA] ${card.id} ya tiene a ${seat.agentId} trabajando (sesión ${id}). Liberalo con oficina_stop action=release antes de traer otro.`;
+        return `[OFICINA] ${card.id} (${card.state}) ya tiene a ${seat.agentId} trabajando (sesión ${id}). Liberalo con oficina_stop action=release antes de traer otro.`;
       }
     }
     return undefined;

@@ -1,7 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -11,7 +10,6 @@ import '../src/AntigravityAdapter.js'
 import { AdapterFactory, detectPlatform, isPlatformRegistered } from 'ai-office-core/host'
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const verifyScript = path.join(pkgDir, 'scripts', 'verify.mjs')
 const syncScript = path.join(pkgDir, 'scripts', 'sync-plugin-version.mjs')
 
 const K = {
@@ -80,86 +78,13 @@ describe('plugin.json version tracks the workspace version', () => {
     expect(manifest.version).toBe(ws.version)
   })
 
+  it('prepack builds the hook and server it publishes', () => {
+    const pkg = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf-8'))
+    expect(pkg.scripts.prepack).toContain('bundle.mjs')
+  })
+
   it('sync-plugin-version.mjs --check exits 0 when in sync', () => {
     const r = spawnSync(process.execPath, [syncScript, '--check'], { encoding: 'utf-8' })
     expect(r.status).toBe(0)
-  })
-})
-
-describe('verify.mjs Stop hook performs REAL gate verification', () => {
-  const tmpDirs: string[] = []
-  function makeOffice(state: unknown): string {
-    const dir = mkdtempSync(path.join(tmpdir(), 'agy-verify-'))
-    tmpDirs.push(dir)
-    // Place .oficina two levels deep to exercise the upward walk.
-    const root = path.join(dir, 'a', 'b')
-    mkdirSync(path.join(root, '.oficina'), { recursive: true })
-    writeFileSync(path.join(root, '.oficina', 'state.json'), JSON.stringify(state))
-    return root
-  }
-  afterEach(() => { while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true }) })
-
-  function runVerify(cwd: string) {
-    return spawnSync(process.execPath, [verifyScript], { cwd, input: '{}', encoding: 'utf-8' })
-  }
-
-  it('allows stop when no AI-OFFICE office is in scope', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'agy-nooffice-'))
-    tmpDirs.push(dir)
-    const r = runVerify(dir)
-    expect(r.status).toBe(0)
-    expect(JSON.parse(r.stdout)).toEqual({})
-  })
-
-  it('ignores the office kept in the user home', () => {
-    const home = mkdtempSync(path.join(tmpdir(), 'agy-home-'))
-    tmpDirs.push(home)
-    mkdirSync(path.join(home, '.oficina'), { recursive: true })
-    writeFileSync(path.join(home, '.oficina', 'state.json'), JSON.stringify({ pendingGates: ['test'], cards: {} }))
-    const project = path.join(home, 'code', 'app')
-    mkdirSync(project, { recursive: true })
-    for (const cwd of [project, home]) {
-      const r = spawnSync(process.execPath, [verifyScript], {
-        cwd,
-        input: '{}',
-        encoding: 'utf-8',
-        env: { ...process.env, HOME: home, USERPROFILE: home },
-      })
-      expect(r.status).toBe(0)
-      expect(JSON.parse(r.stdout)).toEqual({})
-    }
-  })
-
-  it('blocks stop when pendingGates remain', () => {
-    const root = makeOffice({ pendingGates: ['build', 'test'], cards: {} })
-    const r = runVerify(root)
-    expect(r.status).toBe(0)
-    const out = JSON.parse(r.stdout)
-    expect(out.decision).toBe('continue')
-    expect(out.reason).toContain('pending')
-  })
-
-  it('blocks stop when an active card has no verified result', () => {
-    const root = makeOffice({ pendingGates: [], cards: { 'T-01': { state: 'in_progress', result: null } } })
-    const r = runVerify(root)
-    const out = JSON.parse(r.stdout)
-    expect(out.decision).toBe('continue')
-    expect(out.reason).toContain('T-01')
-  })
-
-  it('allows stop when the office is verified (all cards done)', () => {
-    const root = makeOffice({ pendingGates: [], cards: { 'T-01': { state: 'done', result: 'ok' } } })
-    const r = runVerify(root)
-    expect(JSON.parse(r.stdout)).toEqual({})
-  })
-
-  it('fails OPEN on a corrupt state file (never bricks stop)', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'agy-corrupt-'))
-    tmpDirs.push(dir)
-    mkdirSync(path.join(dir, '.oficina'), { recursive: true })
-    writeFileSync(path.join(dir, '.oficina', 'state.json'), '{ not valid json')
-    const r = runVerify(dir)
-    expect(r.status).toBe(0)
-    expect(JSON.parse(r.stdout)).toEqual({})
   })
 })

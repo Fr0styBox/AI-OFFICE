@@ -1,5 +1,20 @@
 # ai-office-host-claudecode
 
+## 5.6.0 - 2026-12-30
+
+### Fixed
+- Stricter read-only rule for MCP tools; truncated tripwire notice no longer asks to revert a note.
+
+### Security
+- The server accepts a caller only with a single-use receipt written by the hook.
+- A failing hook blocks guarded calls (exit 2 and `onFailure: "block"`).
+- The scope guard and role table are the ones in `ai-office-core`: unseated subagents are read-only, the coordinator cannot use worker tools, host config is protected while a run is open, and members cannot write through other MCP servers.
+
+### Fixed
+- A blocked `SubagentStop` no longer frees an agent slot.
+- A new run drops the previous run's members and tickets.
+- A helper is not released before it sends its findings, and help respects reserved slots.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

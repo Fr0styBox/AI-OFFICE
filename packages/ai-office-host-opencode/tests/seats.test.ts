@@ -116,8 +116,11 @@ describe('a seat is freed when its session is done', () => {
     await submit(seats[0]!)
     await host.emit({ type: 'session.idle', data: { sessionID: seats[0]!.session } })
     await host.emit({ type: 'session.idle', data: { sessionID: seats[1]!.session } })
-    await vi.waitFor(() => expect(host.state().sessions[seats[0]!.session]).toBeUndefined(), { timeout: 10_000 })
-    expect(host.state().sessions[seats[1]!.session]).toBeDefined()
+    // Delivered: off the slot count, still on the bus.
+    await vi.waitFor(() => expect(host.state().sessions[seats[0]!.session]).toMatchObject({ released: true }), {
+      timeout: 10_000,
+    })
+    expect(host.state().sessions[seats[1]!.session].released).toBeFalsy()
   })
 })
 
@@ -138,7 +141,7 @@ describe('oficina_call never seats a second writer', () => {
     const seated = host.spawned.length
     const out = await call(coordinator, args)
     expect(host.spawned, out).toHaveLength(seated)
-    expect(out).toContain('ya')
+    expect(out).toContain(`ya tiene a ${seats[0]!.owner}`)
   })
 
   it('refuses help on a delivered card', async () => {

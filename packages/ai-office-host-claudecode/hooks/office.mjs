@@ -10,6 +10,8 @@ const RUN_COMMAND = /^\s*\/ai-office:run(\s|$)/;
 const SPAWN_TOOLS = new Set(['Agent', 'Task']);
 const PENDING_TTL_MS = 60_000;
 const MAX_GATE_FAILURES = 3;
+/** First release where a hook entry can declare `onFailure: "block"`. */
+const MIN_CLAUDE = [2, 1, 295];
 
 /** Flags are read only before the task text, so the task may mention them freely. */
 export function parseFlags(prompt) {
@@ -39,6 +41,18 @@ export function parseFlags(prompt) {
   }
   return flags;
 }
+
+/** Empty when the version is new enough; otherwise what the user must know. */
+export function versionWarning(text) {
+  const found = /(\d+)\.(\d+)\.(\d+)/.exec(text ?? '');
+  const version = found ? found.slice(1).map(Number) : null;
+  const diff = version ? (MIN_CLAUDE.map((min, i) => version[i] - min).find((d) => d !== 0) ?? 0) : -1;
+  if (diff >= 0) return '';
+  return ` WARNING: Claude Code ${version ? version.join('.') : '(unknown version)'} may ignore onFailure; update to ${MIN_CLAUDE.join('.')} or a failing hook will not block.`;
+}
+
+const claudeVersion = () =>
+  process.env.AI_OFFICE_CLAUDE_VERSION ?? spawnSync('claude --version', { shell: true, encoding: 'utf8', timeout: 10_000 }).stdout;
 
 const stateDir = () => process.env.CLAUDE_PLUGIN_DATA || path.join(tmpdir(), 'ai-office-cc');
 const stateFile = (id) => path.join(stateDir(), `${String(id).replace(/[^\w-]/g, '_')}.json`);
@@ -120,9 +134,9 @@ export function handle(input) {
     const flags = parseFlags(input.prompt);
     if (flags.error) return { exitCode: 2, stderr: `AI-OFFICE: ${flags.error}` };
     const cwd = input.cwd ?? process.cwd();
-    withLock(id, () => save(id, { ...flags, cwd, active: true, running: [], pending: [], total: 0, failures: 0 }));
+    withLock(id, () => save(id, { ...flags, cwd, active: true, running: [], pending: [], total: 0, failures: 0, stopped: [] }));
     const limits = `max ${flags.maxAgents} parallel subagents${flags.maxTotal === null ? '' : `, ${flags.maxTotal} in total`}`;
-    return { stdout: `AI-OFFICE run active: ${limits}. Gate: ${flags.gate || testCommand(cwd) || 'none found'}. These limits are enforced by hooks.` };
+    return { stdout: `AI-OFFICE run active: ${limits}. Gate: ${flags.gate || testCommand(cwd) || 'none found'}. These limits are enforced by hooks.${versionWarning(claudeVersion())}` };
   }
 
   if (!load(id)?.active) return {};
@@ -166,11 +180,16 @@ export function handle(input) {
       } else {
         state.pending.push({ id: input.tool_use_id ?? null, at: Date.now() });
       }
+    } else if (event === 'SubagentStart' && state.stopped?.includes(input.agent_id)) {
+      // Resumed with SendMessage: it works again, so it takes its slot again.
+      state.stopped = state.stopped.filter((a) => a !== input.agent_id);
+      state.running.push(input.agent_id);
     } else if (event === 'SubagentStart' && state.pending.length) {
       state.pending.splice(Math.max(0, state.pending.findIndex(fresh)), 1);
       state.running.push(input.agent_id);
       state.total += 1;
     } else if (event === 'SubagentStop') {
+      if (state.running.includes(input.agent_id)) (state.stopped ??= []).push(input.agent_id);
       state.running = state.running.filter((a) => a !== input.agent_id);
     } else if ((event === 'PostToolUseFailure' || event === 'PermissionDenied') && SPAWN_TOOLS.has(input.tool_name)) {
       const index = state.pending.findIndex((p) => p.id === (input.tool_use_id ?? null));
@@ -181,7 +200,8 @@ export function handle(input) {
   });
 }
 
-if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+// By name: desk.mjs bundles this module and must not run it as a program.
+if (/(^|[\\/])office\.mjs$/.test(process.argv[1] ?? '')) {
   let raw = '';
   process.stdin.on('data', (c) => (raw += c));
   process.stdin.on('end', () => {

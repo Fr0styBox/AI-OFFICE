@@ -13,5 +13,8 @@ export function pickAssist(
   _registry: Registry,
   member: Member,
 ): Promise<Assist | undefined> {
-  return pickSeatAssist(office, state, member);
+  // A launch already authorized holds a slot that has no session yet.
+  const reserved = office.countActiveWorkers({ ...state, sessions: {} });
+  const cap = state.maxParallelAgents ?? Object.keys(state.sessions).length;
+  return pickSeatAssist(office, { ...state, maxParallelAgents: cap - reserved }, member);
 }

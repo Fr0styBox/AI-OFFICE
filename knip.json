@@ -2,23 +2,46 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     "packages/ai-office-core": {
-      "project": ["src/**/*.ts"]
+      "project": [
+        "src/**/*.ts"
+      ]
     },
     "packages/ai-office-cli": {
-      "project": ["src/**/*.ts"]
+      "project": [
+        "src/**/*.ts"
+      ]
     },
     "packages/ai-office-host-opencode": {
-      "project": ["src/**/*.ts"]
+      "project": [
+        "src/**/*.ts"
+      ]
     },
     "packages/ai-office-host-codex": {
-      "project": ["src/**/*.ts"]
+      "entry": [
+        "src/mcp/server.ts",
+        "src/hooks/desk.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
     },
     "packages/ai-office-host-claudecode": {
-      "entry": ["src/mcp/server.ts", "src/hooks/desk.ts"],
-      "project": ["src/**/*.ts"]
+      "entry": [
+        "src/mcp/server.ts",
+        "src/hooks/desk.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
     },
     "packages/ai-office-host-antigravity": {
-      "project": ["src/**/*.ts"]
+      "entry": [
+        "src/mcp/server.ts",
+        "src/hooks/desk.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
     }
   },
   "ignore": [
@@ -32,6 +55,13 @@
     "examples/**",
     "scripts/**"
   ],
-  "ignoreBinaries": ["semgrep", "typedoc"],
-  "ignoreDependencies": ["@opencode/plugin", "globals", "zod"]
+  "ignoreBinaries": [
+    "semgrep",
+    "typedoc"
+  ],
+  "ignoreDependencies": [
+    "@opencode/plugin",
+    "globals",
+    "zod"
+  ]
 }

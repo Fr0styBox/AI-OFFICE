@@ -1,5 +1,10 @@
 # ai-office-host-codex
 
+## 5.6.0 - 2026-12-30
+
+### Added
+- Office MCP server, hooks and agent templates. Not verified against a real Codex CLI.
+
 ## 5.5.0 - 2026-12-29
 
 ### Added

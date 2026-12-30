@@ -1,9 +1,11 @@
 # ai-office-host-codex
 
-Codex adapter for AI-OFFICE (Host Adapter Pattern).
+Codex plugin and adapter for AI-OFFICE (Host Adapter Pattern).
 
-> **Not verified against a real Codex CLI.** The behaviour follows the official
-> docs and is tested with a fake `codex` executable. Please report mismatches.
+> **Beta, not verified against a real Codex CLI.** Everything below follows the
+> official docs and source of `rust-v0.180.0` and is tested with fixtures, a
+> fake `codex` executable and the plugin's own two programs. No step has run
+> inside Codex. Please report mismatches.
 
 ## Install
 ```bash
@@ -15,31 +17,68 @@ Copying the files is not enough. Finish by hand:
 1. Install the plugin: run `/plugins` inside Codex, or
    `codex plugin add ai-office@<marketplace>` (the installer's default marketplace
    name is `local-plugins`; check with `codex plugin marketplace list`).
-2. Trust the hook: run `/hooks` inside Codex and approve the AI-OFFICE
-   `SessionStart` hook. Untrusted hooks do not run, and an update that changes the
-   hook must be approved again.
+2. Trust the hooks: run `/hooks` inside Codex and approve all nine AI-OFFICE
+   handlers. An untrusted hook does not run, and an update that changes a hook
+   must be approved again.
 
 ## What the plugin contains
-- `.codex-plugin/plugin.json` — manifest
+- `.codex-plugin/plugin.json`, `.mcp.json` — manifest and MCP server
+- `mcp/server.mjs` — the `oficina_*` tools on the shared desk engine
+- `hooks/hooks.json`, `hooks/desk.mjs` — nine handlers: identity, card scope,
+  shell tripwire, agent limits, bus delivery and "you are not done"
+- `agents/*.toml` — worker and reviewer templates. Codex does not load agents
+  from a plugin, so an installer copies them with `ai-office-host-codex/install`
+  to `$CODEX_HOME/agents` (or `<repo>/.codex/agents`)
 - `skills/ai-office/` — the `ai-office` skill
-- `hooks/hooks.json` — `SessionStart` runs `session_start.mjs`, which adds the
-  AI-OFFICE run and card summary to the session context
 
-## Usage
-In a session, ask: *"Use the ai-office skill to work card T-01."*
+## How a run works
+1. `oficina_plan` — this session becomes the only coordinator of the run.
+2. `oficina_doctor` — a probe turn that makes every hook run once.
+3. `oficina_dispatch` — refused while any of the nine handlers has not been seen
+   in this session with the installed bundle. `oficina_status` reports
+   `enforcement: on|off`.
+4. `spawn_agent` with the ticket; the subagent calls `oficina_join`.
+5. Evidence, review by a different agent (`oficina_call`), `oficina_gate`.
 
-## Not enforced on Codex
-No subagent limits, no test-command gate and no `oficina_*` card tools. The hook only adds context.
-Cards live in `.oficina/state.json`; the OpenCode tools are what create them.
+## Limits
+- Hooks are a guardrail, not a boundary. If you disable them or do not trust
+  them, nothing is enforced. A handler disabled after its heartbeat is not noticed.
+- `write_stdin` to an open shell, hosted tools and some specialised tool paths do
+  not pass through hooks.
+- Interpreter writes are detected after the fact (tripwire), not prevented.
+- The call signature uses a secret in `$CODEX_HOME/ai-office/`. A sandbox with
+  broad read access lets the model read it.
+- With `spawn_agent` v2 the message may be encrypted. The launch then reserves
+  any waiting ticket; the subagent still cannot write without joining.
+- `oficina_gate` runs the repository's own build and test commands in the MCP
+  server, outside the Codex sandbox.
+- If the coordinator session is lost while a run is open, another session cannot
+  take over. Resume the original session.
+
+## Not verified without the Codex CLI
+Whether plugin hooks and the plugin MCP server load in the CLI; local
+`codex plugin add`; the tool names hooks receive (including the MCP tool names);
+`${PLUGIN_ROOT}` expansion in `.mcp.json`; `onFailure: "block"`; `agent_id` in
+real hook input; which `spawn_agent` form is used; `codex exec` with trusted
+hooks and `codex exec resume`; approval prompts for MCP tools; continuation
+limits for `Stop`; custom agent loading; whether hooks run 
+outside the model sandbox (N8); whether `codex resume`, `fork` or compaction keep the
+coordinator's `session_id` (N9).
 
 ## Adapter API
 `CodexAdapter` implements the `HostAdapter` interface. Each prompt is one
 `codex exec --json --sandbox workspace-write -- <prompt>` process (JSONL events,
-not a JSON-RPC server).
+not a JSON-RPC server); later prompts of a session add `resume <thread_id>`.
 
 - The working directory must be inside a Git repository.
 - `--model` is passed only when you set a model; otherwise Codex uses its default.
+- `spawnSubagent` returns while the run is in progress (two at a time by default);
+  `getSubagentResult` waits for it.
+- File access stays inside the project, after resolving symlinks and junctions.
+- `execCommand` is killed after 120 s by default.
 - On Windows the npm `codex.cmd` shim is resolved to its target and run without a shell.
+
+The adapter runs outside the desk: it is not how a team run is made.
 
 ## Links
 - [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
