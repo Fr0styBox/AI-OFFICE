@@ -26,24 +26,25 @@ import type {
   AdapterCapabilities,
 } from 'ai-office-core/host';
 import {
-  Tripwire,
-  analyzeShellCommand,
   checkScope,
-  type ScopePolicy,
   extractCommand,
   extractPaths,
-  resolveScopeCard,
   FILE_WRITE_TOOLS,
   SHELL_TOOLS,
   logger,
   childModelFrom,
   buildTools,
+  checkCall,
+  afterCall,
+  isRunOpen,
+  locateOffice,
+  type GuardCall,
 } from 'ai-office-core';
 import type { OfficeFactory, Office, Card } from 'ai-office-core';
 import { z } from 'zod';
 import { existsSync } from 'node:fs';
-import os from 'node:os';
-import nodePath from 'node:path';
+import { CALL_DESCRIPTION, callArgs, callToDesk, type CallHost } from './deskTools.js';
+import { freeFinishedSeats, freeIdleSeat, SEAT_TOOLS } from './seats.js';
 
 // ============================================================================
 // Type Definitions for OpenCode Context
@@ -117,7 +118,6 @@ export interface PluginContext {
 interface V2Options {
   enforceScope?: boolean;
   maxAutoResumes?: number;
-  tripwireMaxFiles?: number;
 }
 
 const log = logger('oficina:opencode-adapter');
@@ -146,27 +146,10 @@ function toModelRef(model: ModelConfig | undefined): ModelRef | undefined {
   return { id: model.id, providerID: model.provider, ...(model.variant ? { variant: model.variant } : {}) };
 }
 
-// Same markers core's `resolveProjectRoot` uses (it is not exported).
-const ROOT_MARKERS = ['.git', 'package.json', 'pyproject.toml', 'go.mod', 'Cargo.toml', '.oficina'];
-
-/**
- * Whether the project that contains `dir` already has a run. Never creates
- * anything: core's `init()` and `loadState()` both create `.oficina/`.
- */
-function hasRun(dir: string): boolean {
-  let cur = nodePath.resolve(dir);
-  for (;;) {
-    const unsafe = [os.homedir(), nodePath.parse(cur).root].some(
-      (p) => nodePath.resolve(p).toLowerCase() === cur.toLowerCase(),
-    );
-    if (!unsafe && ROOT_MARKERS.some((m) => existsSync(nodePath.join(cur, m)))) {
-      return existsSync(nodePath.join(cur, '.oficina', 'state.json'));
-    }
-    const parent = nodePath.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
-  }
-}
+/** Tools that only read: nothing to watch around them. */
+const READ_TOOLS = new Set(['read', 'glob', 'grep', 'list']);
+/** OpenCode tools that start an agent without going through the office. */
+const SPAWN_TOOLS = new Set(['subagent', 'task']);
 
 // ============================================================================
 // OpenCodeAdapter Implementation
@@ -202,19 +185,16 @@ export class OpenCodeAdapter implements HostAdapter {
 
   // State from v2.ts
   private sessionDirCache = new Map<string, string>();
-  private tripwires = new Map<string, Tripwire>();
-  private parentCache = new Map<string, string>();
+  /** The call each `execute.after` belongs to: the event carries no input. */
+  private pendingCalls = new Map<string, GuardCall>();
   private enforceScope = true;
   private maxAutoResumes = 25;
-  private tripwireMaxFiles = 4000;
   private resumes = new Map<string, number>();
   private lastResume = new Map<string, number>();
   private controller = new AbortController();
   private cwd: string = process.cwd();
   private officeFactory: OfficeFactory | null = null;
   private toolsRegistered = false;
-  /** Sessions that planned or dispatched a run in this process. */
-  private coordinators = new Set<string>();
 
   /** Initialize with OpenCode plugin context */
   async initialize(config: InitConfig): Promise<void> {
@@ -228,7 +208,6 @@ export class OpenCodeAdapter implements HostAdapter {
     const options = (ctx.options ?? {}) as V2Options;
     this.enforceScope = options.enforceScope !== false;
     this.maxAutoResumes = options.maxAutoResumes ?? 25;
-    this.tripwireMaxFiles = options.tripwireMaxFiles ?? 4000;
 
     // Extract model from context if available
     if (ctx.options?.model) {
@@ -321,9 +300,40 @@ export class OpenCodeAdapter implements HostAdapter {
 
     const defs = buildTools(office, {
       getOffice: (dir: string) => this.officeFactory!.get(dir),
+      isChildSession: (sessionId: string) => this.isChildSession(sessionId),
+      sessionExists: (sessionId: string) => this.sessionExists(sessionId),
     });
+    const callHost: CallHost = {
+      isChild: (sessionId) => this.isChildSession(sessionId),
+      exists: (sessionId) => this.sessionExists(sessionId),
+      parentModel: async (sessionId) => this.ctx?.session.get({ sessionID: sessionId }),
+      createSession: async ({ parentID, title, model }) => {
+        const ref = (model ?? toModelRef(this.modelConfig)) as ModelRef | undefined;
+        const child = await this.ctx!.session.create({ parentID, title, agent: 'general', ...(ref ? { model: ref } : {}) });
+        return child.id;
+      },
+      prompt: async (sessionId, text) => {
+        await this.ctx!.session.prompt({ sessionID: sessionId, text });
+      },
+    };
 
     await this.ctx.tool.transform((editor: { add: (tool: unknown) => void }) => {
+      editor.add({
+        name: 'oficina_call',
+        description: CALL_DESCRIPTION,
+        input: toJsonSchema(callArgs),
+        execute: async (input: unknown, toolCtx: { sessionID: string }) => {
+          const dir = await this.resolveSessionDir(toolCtx.sessionID);
+          await this.freeSeatsBefore('oficina_call', dir);
+          const content = await callToDesk(
+            this.officeFactory!.get(dir),
+            callHost,
+            toolCtx.sessionID,
+            callArgs.parse(input ?? {}),
+          );
+          return { content };
+        },
+      } as never);
       for (const [name, def] of Object.entries(defs)) {
         editor.add({
           name,
@@ -332,15 +342,13 @@ export class OpenCodeAdapter implements HostAdapter {
           execute: async (input: unknown, toolCtx: { sessionID: string; agent: string; messageID: string }) => {
             const parsed = def.args ? def.args.parse(input ?? {}) : (input ?? {});
             const sessionDir = await this.resolveSessionDir(toolCtx.sessionID);
+            await this.freeSeatsBefore(name, sessionDir);
             const result = await def.execute(parsed as Record<string, unknown>, {
               directory: sessionDir,
               sessionID: toolCtx.sessionID,
               agent: toolCtx.agent,
               messageID: toolCtx.messageID,
             });
-            if (name === 'oficina_plan' || name === 'oficina_dispatch') {
-              this.coordinators.add(toolCtx.sessionID);
-            }
             return {
               content: result.output,
               metadata: result.metadata,
@@ -351,7 +359,14 @@ export class OpenCodeAdapter implements HostAdapter {
     });
   }
 
-  async checkScope(path: string, _operation: 'read' | 'write' | 'exec'): Promise<ScopeResult> {
+  /** Where there is no run yet there is no seat to free. */
+  private async freeSeatsBefore(tool: string, dir: string): Promise<void> {
+    if (!SEAT_TOOLS.has(tool)) return;
+    const off = this.runOffice(dir);
+    if (off) await freeFinishedSeats(off);
+  }
+
+  async checkScope(path: string,_operation: 'read' | 'write' | 'exec'): Promise<ScopeResult> {
     // Delegate to the core sandbox scope guard instead of being a no-op.
     const policy = { mayTouch: ['**'], forbidden: [] as string[] };
     const verdict = await checkScope(this.cwd, path, policy);
@@ -367,15 +382,6 @@ export class OpenCodeAdapter implements HostAdapter {
       reason: verdict.reason,
       kind: verdict.allowed ? undefined : (kindMap[verdict.kind] ?? 'outside_scope'),
     };
-  }
-
-  /** Internal: check scope using v2.ts logic */
-  async checkScopeInternal(sessionID: string, rawPath: string): Promise<{ reason: string; kind: string } | undefined> {
-    const scope = await this.scopeOf(sessionID);
-    if (!scope) return undefined;
-    const verdict = await checkScope(scope.projectRoot, rawPath, scope.policy);
-    if (verdict.allowed) return undefined;
-    return { reason: verdict.reason, kind: verdict.kind };
   }
 
   // ---------------------------------------------------------------------------
@@ -462,11 +468,9 @@ export class OpenCodeAdapter implements HostAdapter {
     this.ctx = null;
     this.initialized = false;
     this.sessionDirCache.clear();
-    this.tripwires.clear();
-    this.parentCache.clear();
+    this.pendingCalls.clear();
     this.resumes.clear();
     this.lastResume.clear();
-    this.coordinators.clear();
   }
 
   // ---------------------------------------------------------------------------
@@ -590,112 +594,72 @@ export class OpenCodeAdapter implements HostAdapter {
     return this.cwd;
   }
 
-  /**
-   * El padre de una sesion, con cache.
-   *
-   * Es lo que hace que un subagente **herede el scope** de quien lo
-   * lanzo: la sesion hija cuelga de la padre, y el guard sube por la
-   * cadena hasta encontrar la sesion que tiene la card.
-   *
-   * Sin esto, delegar seria un escalon para salirse del scope: el
-   * subagente no tendria card y el guard lo dejaria pasar todo.
-   */
-  async resolveParentSession(sessionID: string): Promise<string | undefined> {
-    if (this.parentCache.has(sessionID)) return this.parentCache.get(sessionID);
+  /** A session with a parent. One the host cannot describe counts as a child (fail closed). */
+  async isChildSession(sessionID: string): Promise<boolean> {
     try {
       const session = (await this.ctx?.session.get({ sessionID })) as { parentID?: string } | undefined;
-      const parent = session?.parentID;
-      if (typeof parent === 'string' && parent.length > 0) {
-        this.parentCache.set(sessionID, parent);
-        return parent;
-      }
-      return undefined;
-    } catch (err) {
-      log.debug('no se pudo resolver el padre de la sesion', { sessionID, error: String(err) });
-      return undefined;
+      return !!session?.parentID;
+    } catch {
+      return true;
     }
+  }
+
+  async sessionExists(sessionID: string): Promise<boolean> {
+    try {
+      return !!(await this.ctx?.session.get({ sessionID }));
+    } catch {
+      return false;
+    }
+  }
+
+  /** The office of the run that covers `dir`, or undefined. Never creates anything (C14). */
+  private runOffice(dir: string): Office | undefined {
+    if (!this.officeFactory) return undefined;
+    const root = locateOffice(dir);
+    if (root) return this.officeFactory.get(root);
+    const off = this.officeFactory.get(dir);
+    return off.paths.fallback && existsSync(off.paths.statePath) ? off : undefined;
   }
 
   /** The office and state for `dir`, or undefined when there is no run there. */
   private async loadRunState(dir: string) {
-    const off = this.officeFactory?.get(dir);
+    const off = this.runOffice(dir);
     if (!off) return undefined;
-    if (!hasRun(dir) && !(off.paths.fallback && existsSync(off.paths.statePath))) return undefined;
     await off.init();
     return { off, state: await off.loadState() };
   }
 
   /**
-   * Whether an unbound session must not write: it planned the run, or a worker
-   * bound to an unfinished card is still alive.
+   * Whether a session without a seat must not write: it coordinates the run, or a
+   * worker seated on an unfinished card is still alive.
    */
-  private async isCoordinatorLocked(sessionID: string): Promise<boolean> {
-    const run = await this.loadRunState(await this.resolveSessionDir(sessionID));
-    if (!run || run.state.status !== 'running' || run.state.halt) return false;
+  private async isCoordinatorLocked(off: Office, sessionID: string): Promise<boolean> {
+    const state = await off.loadState();
+    if (state.sessions[sessionID] || state.status !== 'running' || state.halt) return false;
     const open = (card: Card | undefined) => !!card && !['done', 'cancelled'].includes(card.state);
-    if (!Object.values(run.state.cards).some(open)) return false;
-    if (this.coordinators.has(sessionID)) return true;
-    for (const [worker, binding] of Object.entries(run.state.sessions)) {
-      if (worker === sessionID || !binding.cardId || !open(run.state.cards[binding.cardId])) continue;
-      try {
-        if (await this.ctx?.session.get({ sessionID: worker })) return true;
-      } catch {
-        // the session no longer exists
-      }
+    if (!Object.values(state.cards).some(open)) return false;
+    if (state.coordinator?.sessionId === sessionID) return true;
+    for (const [worker, binding] of Object.entries(state.sessions)) {
+      if (worker === sessionID || !binding.cardId || !open(state.cards[binding.cardId])) continue;
+      if (await this.sessionExists(worker)) return true;
     }
     return false;
   }
 
-  /** El scope que aplica a una sesion, si tiene (root-aware). */
-  async scopeOf(sessionID: string): Promise<{ card: Card; policy: ScopePolicy; projectRoot: string } | undefined> {
-    if (!this.officeFactory) return undefined;
-    const sidDir = await this.resolveSessionDir(sessionID);
-    try {
-      const run = await this.loadRunState(sidDir).catch(() => undefined);
-      if (!run) return undefined;
-      const { off, state } = run;
-      const result = await resolveScopeCard(state, sessionID, {
-        enforce: this.enforceScope,
-        resolveParentSession: this.resolveParentSession.bind(this),
-      });
-      if (result.kind === 'VERIFICATION_FAILED') {
-        log.error('verificacion de scope fallida', { sessionID, reason: result.reason });
-        if (this.enforceScope) {
-          throw new Error(`[OFICINA] Scope verification failed: ${result.reason}. Operation blocked (fail-closed).`);
-        }
-        return undefined;
-      }
-      if (result.kind !== 'AUTHORIZED') {
-        return undefined;
-      }
-      const card = result.card;
-      const policy: ScopePolicy = {
-        mayTouch: card.scope.mayTouch,
-        forbidden: card.scope.forbidden,
-      };
-      return { card, policy, projectRoot: off.paths.projectRoot };
-    } catch (err) {
-      log.debug('no se pudo resolver el scope de la sesion', { sessionID, error: String(err) });
-      if (this.enforceScope) {
-        throw new Error(`[OFICINA] Scope verification failed: ${String(err)}. Operation blocked (fail-closed).`);
+  /** Why a native tool call may not run, or undefined. */
+  private async refusal(off: Office, tool: string, call: GuardCall): Promise<string | undefined> {
+    if (SPAWN_TOOLS.has(tool)) {
+      const state = await off.loadState();
+      if (!state.halt && isRunOpen(state)) {
+        return '[OFICINA] con una corrida abierta no se lanzan agentes por fuera: usá oficina_dispatch (o oficina_call).';
       }
       return undefined;
     }
-  }
-
-  /** Tripwire per-root para la oficina de este sessionID */
-  async tripwireFor(sessionID: string): Promise<Tripwire> {
-    return this.getTripwire(await this.resolveSessionDir(sessionID));
-  }
-
-  private getTripwire(dir: string): Tripwire {
-    const key = dir;
-    let tw = this.tripwires.get(key);
-    if (!tw) {
-      tw = new Tripwire(key, { maxFiles: this.tripwireMaxFiles });
-      this.tripwires.set(key, tw);
+    if (FILE_WRITE_TOOLS.has(tool) && (await this.isCoordinatorLocked(off, call.sessionId))) {
+      return '[OFICINA] Sos el coordinador: no edites archivos directamente mientras la corrida está activa. Usá oficina_dispatch para desplegar los subagentes y que ellos trabajen las cards en la mesa, o `oficina_stop` (action="halt") para frenar la corrida y editar vos.';
     }
-    return tw;
+    const verdict = await checkCall(off, call);
+    return verdict.ok ? undefined : verdict.reason;
   }
 
   /** Start auto-continuation event listener */
@@ -712,6 +676,7 @@ export class OpenCodeAdapter implements HostAdapter {
               const run = await this.loadRunState(dir).catch(() => undefined);
               if (!run) continue;
               const { off, state } = run;
+              if (state.sessions[sessionID]) await freeIdleSeat(off, sessionID);
               if (state.status !== 'running') continue;
               if (state.halt) continue;
 
@@ -773,145 +738,93 @@ export class OpenCodeAdapter implements HostAdapter {
   async registerScopeGuardHooks(): Promise<void> {
     if (!this.ctx) return;
 
-    /** Verifica un path contra el scope. Devuelve el motivo si viola. */
-    const violation = async (
-      sessionID: string,
-      rawPath: string,
-    ): Promise<{ reason: string; kind: string } | undefined> => {
-      const scope = await this.scopeOf(sessionID);
-      if (!scope) return undefined;
-      const verdict = await checkScope(scope.projectRoot, rawPath, scope.policy);
-      if (verdict.allowed) return undefined;
-      return { reason: verdict.reason, kind: verdict.kind };
+    /** A refusal stops the call; with `enforceScope: false` it is only logged. */
+    const stop = (reason: string, detail: Record<string, unknown>): void => {
+      log.warn('llamada rechazada', { ...detail, reason });
+      if (this.enforceScope) throw new Error(reason);
     };
 
     await this.ctx.tool.hook('execute.before', async (event: unknown) => {
       const ev = event as { tool?: unknown; input?: unknown; sessionID?: unknown; id?: unknown };
       const tool = String(ev.tool);
+      // The office tools authorize themselves; reading tools write nothing.
+      if (tool.startsWith('oficina_') || READ_TOOLS.has(tool)) return;
+
+      const sessionId = String(ev.sessionID);
+      const dir = await this.resolveSessionDir(sessionId);
+      const off = this.runOffice(dir);
+      if (!off) return;
+
       const input = (ev.input ?? {}) as Record<string, unknown>;
+      const call: GuardCall = {
+        sessionId,
+        isChild: await this.isChildSession(sessionId),
+        callId: String(ev.id),
+        cwd: dir,
+        paths: FILE_WRITE_TOOLS.has(tool) ? extractPaths(tool, input) : [],
+        // A tool that is neither (Code Mode, MCP) is watched like a shell call:
+        // what it writes is only visible afterwards.
+        command: FILE_WRITE_TOOLS.has(tool) || SPAWN_TOOLS.has(tool)
+          ? undefined
+          : SHELL_TOOLS.has(tool) ? extractCommand(input) : tool,
+      };
 
-      if (!FILE_WRITE_TOOLS.has(tool) && !SHELL_TOOLS.has(tool)) {
-        const scopeLectura = await this.scopeOf(String(ev.sessionID));
-        if (scopeLectura) await (await this.tripwireFor(String(ev.sessionID))).arm(String(ev.id), scopeLectura.policy.mayTouch);
-        return;
-      }
-
-      const scope = await this.scopeOf(String(ev.sessionID));
-      if (!scope) {
-        // Si hay una corrida activa con cards pendientes, el coordinador no debe
-        // editar archivos directamente: debe despachar subagentes con oficina_dispatch.
-        if (FILE_WRITE_TOOLS.has(tool) && this.enforceScope) {
-          // An unreadable state leaves the session unlocked.
-          const locked = await this.isCoordinatorLocked(String(ev.sessionID)).catch(() => false);
-          if (locked) {
-            throw new Error(
-              '[OFICINA] Sos el coordinador: no edites archivos directamente mientras la corrida está activa. Usá oficina_dispatch para desplegar los subagentes y que ellos trabajen las cards en la mesa, o `oficina_stop` (action="halt") para frenar la corrida y editar vos.',
-            );
-          }
-        }
-        return;
-      }
-
-      if (FILE_WRITE_TOOLS.has(tool)) {
-        for (const rawPath of extractPaths(tool, input)) {
-          const bad = await violation(String(ev.sessionID), rawPath);
-          if (!bad) continue;
-          const mensaje = `[OFICINA] Scope violado: ${bad.reason} (card ${scope.card.id})`;
-          log.warn('scope violado (archivo)', { card: scope.card.id, path: rawPath, kind: bad.kind });
-          if (this.enforceScope) throw new Error(mensaje);
-        }
-        await (await this.tripwireFor(String(ev.sessionID))).arm(String(ev.id), scope.policy.mayTouch);
-        return;
-      }
-
-      if (SHELL_TOOLS.has(tool)) {
-        const command = extractCommand(input);
-        if (!command) return;
-        for (const candidate of analyzeShellCommand(command)) {
-          if (candidate.uncertain) {
-            log.warn('shell con escritura no interpretable', {
-              card: scope.card.id,
-              op: candidate.op,
-            });
-            continue;
-          }
-          const bad = await violation(String(ev.sessionID), candidate.target);
-          if (!bad) continue;
-          const mensaje = `[OFICINA] Scope violado: ${bad.reason} (card ${scope.card.id})`;
-          log.warn('scope violado (shell)', {
-            card: scope.card.id,
-            target: candidate.target,
-            op: candidate.op,
-            kind: bad.kind,
-          });
-          if (this.enforceScope) throw new Error(mensaje);
-        }
-        await (await this.tripwireFor(String(ev.sessionID))).arm(String(ev.id), scope.policy.mayTouch);
-      }
+      // Anything that fails here denies the call (C15).
+      const reason = await this.refusal(off, tool, call).catch(
+        (err: unknown) => `[OFICINA] el guard falló y la llamada no se permite: ${String(err)}`,
+      );
+      if (reason) stop(reason, { sessionId, tool });
+      if (call.command) this.pendingCalls.set(call.callId, call);
     });
 
     await this.ctx.permission.hook('evaluate', async (event: unknown) => {
       const evPerm = event as { action?: unknown; resources?: unknown[]; sessionID?: unknown; effect?: string; message?: string };
       if (!WRITE_ACTIONS.has(String(evPerm.action))) return;
 
-      const scope = await this.scopeOf(String(evPerm.sessionID));
-      if (!scope) return;
-
-      for (const resource of evPerm.resources ?? []) {
-        const bad = await violation(String(evPerm.sessionID), String(resource));
-        if (!bad) continue;
-        evPerm.effect = 'deny';
-        evPerm.message = `[OFICINA] Scope violado: ${bad.reason} (card ${scope.card.id})`;
-        log.warn('permiso denegado por scope', {
-          card: scope.card.id,
-          resource,
-          kind: bad.kind,
+      const sessionId = String(evPerm.sessionID);
+      try {
+        const dir = await this.resolveSessionDir(sessionId);
+        const off = this.runOffice(dir);
+        if (!off) return;
+        const verdict = await checkCall(off, {
+          sessionId,
+          isChild: await this.isChildSession(sessionId),
+          callId: `permission-${sessionId}`,
+          cwd: dir,
+          paths: (evPerm.resources ?? []).map(String),
         });
-        return;
+        if (verdict.ok || !this.enforceScope) return;
+        evPerm.effect = 'deny';
+        evPerm.message = verdict.reason;
+      } catch (err) {
+        evPerm.effect = 'deny';
+        evPerm.message = `[OFICINA] el guard falló y no se permite: ${String(err)}`;
       }
     });
 
-    /* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-     * 3. TRIPWIRE
-     *
-     * Fotografia el arbol antes de una tool y compara despues. Lo que cambio
-     * fuera del scope se reporta por el bus: detecta, no revierte.
-     * â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
+    // The tripwire detects what a command wrote outside its scope; it does not
+    // revert it. The card cannot close until it is reverted.
     await this.ctx.tool.hook('execute.after', async (event: unknown) => {
-      const evAfter = event as { sessionID?: unknown; id?: unknown; tool?: unknown };
-      const scope = await this.scopeOf(String(evAfter.sessionID));
-      if (!scope) return;
-      const { changes: cambios, incomplete, errors, armFailed } = await (await this.tripwireFor(String(evAfter.sessionID))).check(String(evAfter.id), scope.policy.mayTouch);
-      if (cambios.length === 0 && !incomplete && errors.length === 0 && !armFailed) return;
-
-      const detalle = cambios.map((c: { kind: string; path: string }) => `  - ${c.kind}: ${c.path}`).join('\n');
-      log.warn('escrituras fuera del scope detectadas', {
-        card: scope.card.id,
-        tool: evAfter.tool,
-        cambios: cambios.length,
-        incomplete,
-        errors: errors.length,
-        armFailed,
-      });
-
-      const sidDir = await this.resolveSessionDir(String(evAfter.sessionID));
-      const offScope = this.officeFactory?.get(sidDir);
-      await offScope?.bus
+      const ev = event as { sessionID?: unknown; id?: unknown };
+      const call = this.pendingCalls.get(String(ev.id));
+      if (!call) return;
+      this.pendingCalls.delete(call.callId);
+      const off = this.runOffice(await this.resolveSessionDir(call.sessionId));
+      if (!off) return;
+      const leaked = await afterCall(off, call);
+      if (leaked.length === 0) return;
+      log.warn('escrituras fuera del scope detectadas', { sessionId: call.sessionId, leaked });
+      await off.bus
         .send('peer', {
           from: 'oficina',
           to: ['*'],
           kind: 'NOTICE',
-          subject: scope.card.id,
+          subject: 'scope',
           body: {
             notice: 'scope',
             message:
-              `Se detectaron ${cambios.length} cambio(s) fuera del scope de la card ${scope.card.id} ` +
-              `durante \`${evAfter.tool}\`:\n${detalle}\n\n` +
-              `${incomplete ? 'âš ï¸ Inspección incompleta (límite de archivos alcanzado). ' : ''}` +
-              `${errors.length > 0 ? `âš ï¸ ${errors.length} error(es) durante la inspección. ` : ''}` +
-              `${armFailed ? 'âš ï¸ No se pudo tomar la instantánea inicial (arm falló). ' : ''}` +
-              `Si fue deliberado, avisalo por el bus. Si no, revisé lo que tocaste.`,
+              `Cambios fuera de scope (la card no se puede cerrar hasta revertirlos):\n` +
+              leaked.map((p) => `  - ${p}`).join('\n'),
           },
         })
         .catch(() => undefined);

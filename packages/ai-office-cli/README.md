@@ -49,7 +49,7 @@ npx ai-office-cli install
 
 Each install prints the remaining steps:
 
-- **OpenCode**: `npm install ai-office-core ai-office-host-opencode @opencode/plugin` in the config directory (the installer creates a `package.json` there if missing).
+- **OpenCode**: `npm install` in the config directory. The installer pins `ai-office-core` and `ai-office-host-opencode` there to the version of the CLI and keeps the previous `oficina.js` and `package.json` as `.bak`. `ai-office doctor [--target <dir>]` compares what is installed with the CLI.
 - **Claude Code**: `claude plugin marketplace add <folder>`, then `claude plugin install ai-office@ai-office`.
 - **Codex**: `codex plugin add ai-office@<marketplace name>`, then trust the hook in `/hooks`. Other plugins in `marketplace.json` are kept; if the file cannot be read, nothing is changed.
 

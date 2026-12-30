@@ -27,6 +27,8 @@ import {resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 
+import {diagnoseOpenCode, writeOpenCodeInstall} from './opencode.js'
+
 const require = createRequire(import.meta.url);
 
 // Version is read from package.json at runtime — never hardcoded.
@@ -169,6 +171,27 @@ program
     }
   });
 
+// doctor command
+program
+  .command('doctor')
+  .description('Compare an OpenCode install with the version of this CLI')
+  .option('--target <path>', 'Project directory (default: the global install)')
+  .option('--json', 'Output JSON result')
+  .action(async (options) => {
+    const dir = options.target === undefined ? undefined : expandTarget(options.target);
+    const configDir = openCodeConfigDir(dir === undefined || isHome(dir) ? undefined : dir);
+    const findings = await diagnoseOpenCode(configDir, VERSION);
+    if (options.json) {
+      console.log(JSON.stringify({ ok: findings.length === 0, version: VERSION, configDir, findings }));
+    } else if (findings.length === 0) {
+      console.log(chalk.green(`OpenCode install matches ai-office ${VERSION} (${configDir})`));
+    } else {
+      for (const f of findings) console.log(chalk.yellow(`${f.item}: expected ${f.expected}, found ${f.found}`));
+      console.log(`Run "ai-office install --platform opencode" and then "npm install" in ${configDir}`);
+    }
+    process.exitCode = findings.length === 0 ? 0 : 1;
+  });
+
 // config command
 program
   .command('config')
@@ -280,28 +303,22 @@ async function installPlatform(
  *   - project:  `<target>/.opencode/plugins/oficina.js`
  */
 async function installOpenCodePlugin(projectDir: string | undefined): Promise<InstallResult> {
-  const fs = await import('node:fs/promises');
-  const configDir = projectDir ? path.join(projectDir, '.opencode') : path.join(homedir(), '.config', 'opencode');
-  const file = path.join(configDir, 'plugins', 'oficina.js');
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await writeOpenCodeConfig(file);
-
-  // Without its own package.json, `npm install` walks up and installs into a
-  // parent project. Never overwrite an existing one.
-  try {
-    await fs.writeFile(path.join(configDir, 'package.json'), '{\n  "private": true\n}\n', { flag: 'wx' });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-  }
+  const configDir = openCodeConfigDir(projectDir);
+  const file = await writeOpenCodeInstall(configDir, VERSION);
 
   return {
     installedTo: file,
     nextSteps: [
       'Next, install the dependencies, then restart OpenCode:',
       `  cd "${configDir}"`,
-      '  npm install ai-office-core ai-office-host-opencode @opencode/plugin',
+      '  npm install',
+      `Check the result with: ai-office doctor${projectDir ? ` --target "${projectDir}"` : ''}`,
     ],
   };
+}
+
+function openCodeConfigDir(projectDir: string | undefined): string {
+  return projectDir ? path.join(projectDir, '.opencode') : path.join(homedir(), '.config', 'opencode');
 }
 
 /**
@@ -430,57 +447,6 @@ async function installCodexPlugin(root: string): Promise<InstallResult> {
       '  Then open Codex and trust the ai-office hook in /hooks.',
     ],
   };
-}
-
-async function writeOpenCodeConfig(filePath: string): Promise<void> {
-  const fs = await import('node:fs/promises');
-  const config = `
-// AI-OFFICE OpenCode Plugin Entry (SDK: @opencode/plugin v2)
-import {existsSync} from 'node:fs'
-import {homedir} from 'node:os'
-import {dirname, join, resolve} from 'node:path'
-import {Plugin} from '@opencode/plugin'
-import {OfficeFactory} from 'ai-office-core'
-import {OpenCodeAdapter} from 'ai-office-host-opencode'
-import {logger} from 'ai-office-core'
-
-const log = logger("oficina:v2");
-
-// office.init() creates .oficina/, so only call it where a run already exists.
-// In a new project the oficina tools initialize the office on first use.
-function hasRun(start) {
-  for (let dir = resolve(start); dir !== homedir(); dir = dirname(dir)) {
-    if (existsSync(join(dir, '.oficina', 'state.json'))) return true;
-    if (dirname(dir) === dir) break;
-  }
-  return false;
-}
-
-export default Plugin.define({
-  id: "oficina",
-  async setup(ctx) {
-    const cwd = ctx.location?.directory ?? process.cwd();
-    const adapter = new OpenCodeAdapter();
-    await adapter.initialize({ projectRoot: cwd });
-    adapter.setContext(ctx);
-
-    const factory = new OfficeFactory({ host: adapter });
-    adapter.setOfficeFactory(factory);
-
-    const office = factory.getPrimary(cwd);
-    if (hasRun(cwd)) await office.init();
-
-    await adapter.registerTools(office);
-    await adapter.registerScopeGuardHooks();
-    await adapter.registerContextHooks();
-
-    log.info("plugin inicializado (thin wrapper)", { directory: cwd, officeDir: office.paths.officeDir });
-
-    return () => { adapter.shutdown(); }
-  },
-});
-`;
-  await fs.writeFile(filePath, config.trim());
 }
 
 /**

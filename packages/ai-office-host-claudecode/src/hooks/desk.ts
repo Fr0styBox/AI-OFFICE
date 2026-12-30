@@ -12,6 +12,8 @@ import {
   CHANNELS,
   analyzeShellCommand,
   checkScope,
+  claimLaunch,
+  isRunOpen,
   matchesScope,
   readJson,
   writeJsonAtomic,
@@ -28,6 +30,7 @@ import {
   createOffice,
   ensureBound,
   hasRegistry,
+  isStale,
   readRegistry,
   sessionKey,
   updateRegistry,
@@ -101,9 +104,16 @@ export async function handle(input: HookInput, projectDir: string): Promise<Hook
 /** Replaces a ticket line with the full briefing, so the coordinator cannot alter it. */
 async function brief(office: Office, input: HookInput): Promise<HookOutput> {
   const id = TICKET_PATTERN.exec(String(input.tool_input?.prompt ?? ''))?.[1];
-  if (!id) return {};
+  if (!id) {
+    const state = await office.loadState();
+    if (!isRunOpen(state) || state.halt) return {};
+    return deny('the office run is open: launch agents only with a ticket (oficina_dispatch or oficina_call), or end the run with oficina_stop.');
+  }
   const ticket = (await readRegistry(office)).tickets[id];
   if (!ticket) return deny(`ticket ${id} is unknown or already used. Get a new one with oficina_call.`);
+  // Reserves the slot and refuses a ticket that is used, stale or over the limit.
+  const claim = await claimLaunch(office, `AI-OFFICE ticket ${id}`);
+  if (!claim.ok) return deny(claim.reason);
   const prompt = [
     `# AI-OFFICE ticket ${ticket.id}`,
     '',
@@ -136,7 +146,10 @@ async function seatOf(office: Office, ccAgentId: string, bind = true): Promise<S
   // finished agent must not, or its slot stays taken for good.
   const state = bind ? await ensureBound(office, ccAgentId, member) : await office.loadState();
   const cardId = state.sessions[sessionKey(ccAgentId)]?.cardId ?? member.cardId;
-  return { member, card: cardId ? state.cards[cardId] : undefined, state };
+  // An agent of an earlier run keeps no card: card ids repeat between runs.
+  const released = state.sessions[sessionKey(ccAgentId)]?.released;
+  const card = cardId && !released && !isStale(member, state) ? state.cards[cardId] : undefined;
+  return { member, card, state };
 }
 
 function targetsOf(input: HookInput): string[] {

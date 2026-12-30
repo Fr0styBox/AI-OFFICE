@@ -1,19 +1,28 @@
 # Publicación a npm, cerrada a maldades:
 #
-#   1. La dispara quien tiene permiso de escritura. El job usa el environment
-#      "npm", que hoy NO tiene reglas de protección ni revisión manual.
+#   1. La dispara quien tiene permiso de escritura. Los jobs que publican usan el
+#      environment "npm", que hoy NO tiene reglas de protección ni revisión manual.
 #   2. Autenticación: pide OIDC (`id-token: write`) y además inyecta el secret
 #      NPM_TOKEN. 5.3.0 se publicó a mano y no tiene provenance.
-#   3. Antes de publicar, el job corre typecheck + docs:check + test (ningún
-#      paquete define `prepublishOnly`).
+#   3. `preflight` corre typecheck + docs:check (dependencias internas exactas)
+#      + test, prueba el consumidor real y empaqueta UNA vez los 6 workspaces.
+#      Los jobs de publicación suben esos mismos .tgz.
 #   4. Concurrency: aunque se dispare dos veces, solo una publicación corre.
-#   5. NO se publica desde la raíz: la raíz es `private: true`. Se publica
-#      cada workspace público, enumerado explícitamente en la matriz de abajo.
-#   6. Un job previo OBLIGATORIO (`preflight`, del que depende `publish` vía
-#      `needs`) empaqueta los 6 workspaces, los instala en un consumidor vacío
-#      con Node 22 y corre `ai-office --version` + `ai-office install
-#      --platform antigravity`, verificando que los scripts del plugin existan.
-#      Si el consumidor no puede instalar/usar los tarballs, NO se publica nada.
+#   5. NO se publica desde la raíz: la raíz es `private: true`.
+#   6. Orden: core, luego los 4 hosts, y cli solo cuando esos 5 están
+#      verificados en el registry. npm no publica varios paquetes de forma
+#      atómica: un fallo a mitad se puede relanzar.
+#   7. Todo sale con el tag `next`. `latest` se mueve en `promote`, solo si los
+#      6 pasan verify-release. Mover tags requiere NPM_TOKEN; con trusted
+#      publishing lo hace el dueño a mano (el job imprime los comandos).
+#
+# AUTENTICACIÓN, en orden de preferencia:
+#   1. Trusted publishing (OIDC): en npmjs.com, cada paquete -> Settings ->
+#      Trusted publishing: GitHub Actions, SOCRAMbt/AI-OFFICE, publish.yml,
+#      environment npm.
+#   2. NPM_TOKEN (fallback): token de larga vida; preferir migrar y borrarlo.
+#      setup-node necesita `registry-url` para escribir el .npmrc con el token
+#      (sin eso: ENEEDAUTH, fallo de v5.0.3 a v5.0.5).
 #
 # Disparadores: release publicada (flujo normal) o manual desde Actions.
 name: Publish (npm)
@@ -33,12 +42,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # ─────────────────────────────────────────────────────────────────────────
-  # PREFLIGHT OBLIGATORIO: prueba de consumidor real con los tarballs empaquetados.
-  # Es `needs` del job de publish: si esto falla, no se publica ningún workspace.
-  # ─────────────────────────────────────────────────────────────────────────
+  # Obligatorio para todo lo demás: si falla, no se publica ningún workspace.
   preflight:
-    name: Preflight — consumidor real (Node 22)
+    name: Preflight — verificaciones, consumidor real y empaquetado
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,112 +59,159 @@ jobs:
       - name: Build all packages
         run: npm run build
 
-      # Empaqueta los 6 workspaces, instala los tarballs en un dir vacío y corre
-      # `ai-office --version` + `ai-office install --platform antigravity`,
-      # verificando plugin.json + scripts/*.mjs en el destino. Exit != 0 aborta.
-      - name: Verify consumer install
-        run: npm run verify:consumer
-
-  publish:
-    name: publicar ${{ matrix.package }} con provenance
-    runs-on: ubuntu-latest
-    needs: preflight
-    environment: npm
-    strategy:
-      fail-fast: false
-      matrix:
-        # Enumeración EXHAUSTIVA de los workspaces públicos (la raíz queda
-        # fuera a propósito: es private). Mantener sincronizado con packages/*.
-        package:
-          - ai-office-cli
-          - ai-office-core
-          - ai-office-host-antigravity
-          - ai-office-host-claudecode
-          - ai-office-host-codex
-          - ai-office-host-opencode
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          # SIN esto, setup-node no escribe el .npmrc con
-          # //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN} y el fallback
-          # NPM_TOKEN muere con ENEEDAUTH (fue el fallo de v5.0.3/v5.0.4/v5.0.5).
-          registry-url: https://registry.npmjs.org
-
-      - run: npm ci
-
       - name: Verificaciones
         run: |
           npm run typecheck
           npm run docs:check
           npm run test
 
-      - name: Construir dependencias del paquete
-        run: npx turbo run build --filter=${{ matrix.package }}...
+      # Empaqueta los 6 workspaces, instala los tarballs en un dir vacío y corre
+      # `ai-office --version` + `ai-office install --platform antigravity`,
+      # verificando plugin.json + scripts/*.mjs en el destino. Exit != 0 aborta.
+      - name: Verify consumer install
+        run: npm run verify:consumer
 
-      - name: Publicar ${{ matrix.package }}
-        # Idempotente: si la versión ya está en el registry (publicación previa
-        # manual o reintento), compara integridad SHA para evitar "skip" falso
-        # (misma versión pero contenido distinto). Si la integridad coincide,
-        # salta; si no, falla explícitamente.
-        run: |
-          VERSION=$(node -p "require('./packages/${{ matrix.package }}/package.json').version")
-          REGISTRY_VERSION=$(npm view "${{ matrix.package }}@${VERSION}" version 2>/dev/null || echo "")
-          if [ -z "$REGISTRY_VERSION" ]; then
-            echo "publish: ${{ matrix.package }}@${VERSION} no está en registry → publicando"
-            npm publish -w "${{ matrix.package }}" --provenance --access public
-          else
-            # Comparar integridad del tarball local vs registry
-            LOCAL_INTEGRITY=$(npm pack -w "${{ matrix.package }}" --dry-run --json 2>/dev/null | node -e "const fs=require('fs'); let d=''; process.stdin.on('data',c=>d+=c).on('end',()=>{try{const j=JSON.parse(d.trim()); console.log(j[0].integrity)}catch(e){process.exit(1)}})")
-            REGISTRY_INTEGRITY=$(npm view "${{ matrix.package }}@${VERSION}" integrity 2>/dev/null || echo "")
-            if [ "$LOCAL_INTEGRITY" = "$REGISTRY_INTEGRITY" ] && [ -n "$LOCAL_INTEGRITY" ]; then
-              echo "skip: ${{ matrix.package }}@${VERSION} ya está en registry con integridad idéntica ($LOCAL_INTEGRITY)"
-            else
-              echo "ERROR: ${{ matrix.package }}@${VERSION} existe en registry pero integridad difiere"
-              echo "  local:    $LOCAL_INTEGRITY"
-              echo "  registry: $REGISTRY_INTEGRITY"
-              exit 1
-            fi
-          fi
-        # AUTENTICACIÓN — dos modos soportados, en orden de preferencia:
-        #
-        #   1. Trusted publishing (OIDC) — RECOMENDADO. En npmjs.com, cada
-        #      paquete → Settings → Trusted publishing, se configura:
-        #        Provider: GitHub Actions
-        #        Repository: SOCRAMbt/AI-OFFICE
-        #        Workflow file: .github/workflows/publish.yml
-        #        Environment: npm
-        #      Con esto, npm valida el token OIDC de la corrida (este workflow
-        #      pide `id-token: write`) y NO hace falta ningún secret. Es el
-        #      camino por defecto y el que deja la publicación firmada/proven.
-        #
-        #   2. NPM_TOKEN (fallback) — solo si un paquete todavía NO tiene
-        #      trusted publishing configurado. Se guarda como secret de repo
-        #      y se inyecta acá abajo vía NODE_AUTH_TOKEN. Es un token de
-        #      larga vida: preferir migrar a trusted publishing y borrarlo.
+      - name: Empaquetar una vez (y comprobar que es reproducible)
+        run: node scripts/pack-release.mjs dist-release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tarballs
+          path: dist-release/*.tgz
+          if-no-files-found: error
+
+  access:
+    name: Permiso de escritura sobre los 6 paquetes
+    runs-on: ubuntu-latest
+    needs: preflight
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Comprobar acceso
+        run: node scripts/check-publish-access.mjs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # VERIFICACIÓN POST-PUBLICACIÓN: después de que los 6 jobs terminen, comprueba
-  # en el registry que cada paquete quedó en la versión esperada y que
-  # `dist-tags.latest` apunta a ella (con reintentos por propagación).
-  # ─────────────────────────────────────────────────────────────────────────
-  verify:
-    name: Verificar release en npm
+  publish-core:
+    name: publicar ai-office-core
     runs-on: ubuntu-latest
-    needs: publish
+    needs: [preflight, access]
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-tarballs
+          path: dist-release
+
+      - name: Publicar ai-office-core
+        run: node scripts/publish-package.mjs dist-release/ai-office-core-*.tgz
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: true
+
+  publish-hosts:
+    name: publicar ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    needs: publish-core
+    environment: npm
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - ai-office-host-antigravity
+          - ai-office-host-claudecode
+          - ai-office-host-codex
+          - ai-office-host-opencode
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-tarballs
+          path: dist-release
+
+      - name: Publicar ${{ matrix.package }}
+        run: node scripts/publish-package.mjs dist-release/${{ matrix.package }}-*.tgz
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: true
+
+  verify-hosts:
+    name: Verificar core y hosts en el registry
+    runs-on: ubuntu-latest
+    needs: publish-hosts
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      - name: Verify all 6 packages on the registry
+      - name: Verify core and hosts
+        run: node scripts/verify-release.mjs --tag next --retries 8 --retry-delay 5000 --only ai-office-core,ai-office-host-antigravity,ai-office-host-claudecode,ai-office-host-codex,ai-office-host-opencode
+
+  publish-cli:
+    name: publicar ai-office-cli
+    runs-on: ubuntu-latest
+    needs: verify-hosts
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-tarballs
+          path: dist-release
+
+      - name: Publicar ai-office-cli
+        run: node scripts/publish-package.mjs dist-release/ai-office-cli-*.tgz
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: true
+
+  promote:
+    name: Verificar los 6 y mover latest
+    runs-on: ubuntu-latest
+    needs: publish-cli
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Verify all 6 packages under next
+        run: node scripts/verify-release.mjs --tag next --retries 8 --retry-delay 5000
+
+      - name: Mover latest
+        run: node scripts/promote-release.mjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Verify latest
         run: node scripts/verify-release.mjs --retries 8 --retry-delay 5000

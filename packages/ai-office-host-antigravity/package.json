@@ -1,6 +1,6 @@
 {
   "name": "ai-office-host-antigravity",
-  "version": "5.4.1",
+  "version": "5.5.0",
   "description": "Antigravity plugin and adapter for AI-OFFICE (beta, not verified against a real Antigravity CLI)",
   "type": "module",
   "main": "./dist/AntigravityAdapter.js",
@@ -31,7 +31,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "ai-office-core": "^5.4.1"
+    "ai-office-core": "5.5.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

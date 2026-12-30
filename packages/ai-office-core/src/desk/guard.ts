@@ -1,0 +1,304 @@
+/**
+ * Guard de scope neutral de host (C10, C11, C15).
+ *
+ * Cada host traduce su evento a un `GuardCall`: antes de la tool llama a
+ * `checkCall`, después a `afterCall`. `closeCard` usa `pendingViolations`.
+ *
+ * Previene lo que se puede leer en la llamada. Lo que un intérprete escriba
+ * sin mostrarlo se **detecta** con el tripwire, no se previene.
+ */
+import { execFile } from "node:child_process"
+import { rm } from "node:fs/promises"
+import { statSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { promisify } from "node:util"
+import { exists, isEngineWrite, readJson, writeJsonAtomic } from "../fsx.js"
+import type { Office } from "../office.js"
+import { ProjectRootError } from "../projectRoot.js"
+import {
+  analyzeShellCommand,
+  checkScope,
+  matchesScope,
+  resolveTarget,
+  toPosix,
+} from "../sandbox.js"
+import { diffSnapshots, snapshotTree, type TripwireSnapshot } from "../tripwire.js"
+import type { Card, OfficeState } from "../types.js"
+
+export interface GuardCall {
+  sessionId: string
+  /** La sesión tiene sesión padre. */
+  isChild: boolean
+  callId: string
+  /** Rutas que la tool declara escribir. */
+  paths: string[]
+  command?: string
+  /** Directorio contra el que la tool resuelve rutas relativas. */
+  cwd?: string
+}
+
+export type GuardVerdict = { ok: true } | { ok: false; reason: string }
+
+/** Campos que agrega la identidad de sesión y el cierre de card. */
+type Seat = { agentId: string; cardId: string | null; kind?: "work" | "review" | "help" }
+type GuardedCard = Card & { violations?: string[] }
+
+const HOST_CONFIG = [
+  ".opencode/**",
+  ".claude/**",
+  ".codex/**",
+  ".agents/**",
+  ".gemini/**",
+  "opencode.json",
+  "opencode.jsonc",
+  ".mcp.json",
+]
+/** Estado del motor que un shell podría falsificar; el resto de `.oficina/` cambia solo. */
+const ENGINE_TRUTH = [".oficina/state.json", ".oficina/roster.json", ".oficina/config.json", ".oficina/evidence/**"]
+/** Artefactos que escribe el motor: ni el owner los edita. */
+const ENGINE_ARTIFACTS = ["gates.md", "review.md"]
+const CLOSED = new Set(["done", "escalated", "blocked_escalated"])
+const UNRESOLVED = /^(\$|%[^%]+%|`)/
+
+const deny = (reason: string): GuardVerdict => ({ ok: false, reason: `[OFICINA] ${reason}` })
+
+const hasOpenRun = (state: OfficeState): boolean => Object.values(state.cards).some((c) => !CLOSED.has(c.state))
+
+/** Abre la oficina sin crearla. `false` = este directorio no tiene corrida. */
+async function opened(office: Office): Promise<boolean> {
+  try {
+    return await office.openExisting()
+  } catch (err) {
+    if (err instanceof ProjectRootError) return false
+    throw err
+  }
+}
+
+export async function checkCall(office: Office, call: GuardCall): Promise<GuardVerdict> {
+  try {
+    if (!(await opened(office))) return { ok: true }
+    let state: OfficeState
+    try {
+      state = await office.loadState()
+    } catch (err) {
+      // Sin estado no se sabe quién tiene asiento: nadie escribe y no corre shell.
+      if (call.paths.length === 0 && !call.command) return { ok: true }
+      return deny(
+        `no puedo leer state.json, así que no sé quién puede escribir. Restauralo desde la copia en cuarentena ` +
+          `o empezá una corrida nueva. (${(err as Error).message})`,
+      )
+    }
+    const verdict = await judge(office, state, call)
+    if (verdict.ok) await arm(office, state, call)
+    return verdict
+  } catch (err) {
+    return deny(`el guard falló y la llamada no se permite: ${(err as Error).message}`)
+  }
+}
+
+async function judge(office: Office, state: OfficeState, call: GuardCall): Promise<GuardVerdict> {
+  const root = office.paths.projectRoot
+  const seat = state.sessions[call.sessionId] as Seat | undefined
+  const writes = analyzeShellCommand(call.command ?? "")
+  const targets = [...call.paths, ...writes.filter((c) => !c.uncertain && c.target).map((c) => c.target)]
+
+  const card = seat?.cardId ? state.cards[seat.cardId] : undefined
+  // Reviewer, help, worker sin card e hija sin asiento: tampoco un intérprete incierto.
+  // Sin corrida abierta una hija es un subagente cualquiera del usuario.
+  const readOnly = seat ? (seat.kind ?? "work") !== "work" || !card : call.isChild && hasOpenRun(state)
+  if (readOnly && (call.paths.length > 0 || writes.length > 0)) {
+    return deny(
+      "esta sesión es de solo lectura (review, help, sin card o hija sin asiento): " +
+        "informá lo que encontraste o reclamá una card antes de escribir.",
+    )
+  }
+
+  for (const raw of targets) {
+    if (UNRESOLVED.test(raw)) {
+      return deny(`no puedo saber a dónde apunta \`${raw}\`. Escribí la ruta literal en el comando.`)
+    }
+    const target = /^~(?=$|[/\\])/.test(raw) ? path.join(os.homedir(), raw.slice(1)) : raw
+    const absolute = path.resolve(call.cwd ?? root, target)
+    const resolved = await resolveTarget(root, absolute)
+    // En minúsculas: en NTFS y APFS `.OFICINA/` es el mismo directorio.
+    const names = [resolved.relative, resolved.lexicalRelative].map((r) => r.toLowerCase())
+    const inOffice = names.some((r) => r === ".oficina" || r.startsWith(".oficina/"))
+    if (inOffice && !(card && isDelivery(names, card.id))) {
+      return deny(`${resolved.relative} es estado de la oficina. Usá las tools oficina_*.`)
+    }
+    if (names.some((r) => matchesScope(r, HOST_CONFIG) || matchesScope(`${r}/`, HOST_CONFIG))) {
+      if (seat || hasOpenRun(state)) return deny(`${resolved.relative} es configuración del host y está protegida.`)
+    }
+    if (card) {
+      const verdict = await checkScope(root, absolute, card.scope, {
+        officeWritable: [`.oficina/artifacts/${card.id}/**`],
+      })
+      if (!verdict.allowed) {
+        return deny(`${verdict.reason} Card ${card.id}: pedí ayuda al dueño de esa zona con oficina_bus.`)
+      }
+    }
+  }
+  return { ok: true }
+}
+
+function isDelivery(names: string[], cardId: string): boolean {
+  const own = `.oficina/artifacts/${cardId.toLowerCase()}/`
+  return names.every((r) => r.startsWith(own) && !ENGINE_ARTIFACTS.includes(r.slice(own.length)))
+}
+
+/* ── Tripwire ─────────────────────────────────────────────────────────────── */
+
+interface Armed {
+  before: TripwireSnapshot
+  scope: string[]
+  cardId: string
+  /** El motor vive en este proceso: sus escrituras se reconocen con exactitud. */
+  inProcess: boolean
+}
+
+/** En memoria para hosts de proceso único; en disco para los de hooks. */
+const armed = new Map<string, Armed>()
+
+const keyOf = (office: Office, callId: string) => `${office.paths.projectRoot}\0${callId}`
+const fileOf = (office: Office, callId: string) =>
+  path.join(office.paths.officeDir, "guard", `${callId.replace(/[^\w-]/g, "_")}.json`)
+
+function engineWrote(file: string): boolean {
+  try {
+    const stat = statSync(file)
+    return isEngineWrite(file, `${stat.mtimeMs}:${stat.size}`)
+  } catch {
+    return false
+  }
+}
+
+/** Directorios y archivos que se fotografían aunque estén en el scope. */
+const WATCHED_DIRS = [".opencode", ".claude", ".codex", ".agents", ".gemini", ".oficina/evidence"]
+const WATCHED_FILES = ["opencode.json", "opencode.jsonc", ".mcp.json", ...ENGINE_TRUTH.filter((f) => !f.includes("*"))]
+
+/** `snapshotTree` omite lo que está en scope: lo protegido se agrega aparte. */
+async function photograph(root: string, scope: string[]): Promise<TripwireSnapshot> {
+  const snapshot = await snapshotTree(root, scope)
+  for (const dir of WATCHED_DIRS) {
+    if (!exists(path.join(root, dir))) continue
+    const sub = await snapshotTree(path.join(root, dir), [])
+    for (const [file, signature] of sub.files) snapshot.files.set(`${dir}/${file}`, signature)
+  }
+  for (const file of WATCHED_FILES) {
+    const full = path.join(root, file)
+    if (!exists(full)) continue
+    const stat = statSync(full)
+    snapshot.files.set(file, `${stat.mtimeMs}:${stat.size}`)
+  }
+  return snapshot
+}
+
+/** Foto previa de todo shell de una sesión con asiento o hija. */
+async function arm(office: Office, state: OfficeState, call: GuardCall): Promise<void> {
+  if (!call.command) return
+  const seat = state.sessions[call.sessionId] as Seat | undefined
+  if (!seat && !call.isChild) return
+  const card = seat?.cardId ? state.cards[seat.cardId] : undefined
+  const scope = (seat?.kind ?? "work") === "work" && card ? card.scope.mayTouch : []
+  const entry: Armed = {
+    before: await photograph(office.paths.projectRoot, scope),
+    scope,
+    cardId: card?.id ?? "",
+    inProcess: engineWrote(office.paths.statePath),
+  }
+  armed.set(keyOf(office, call.callId), entry)
+  await writeJsonAtomic(fileOf(office, call.callId), {
+    ...entry,
+    before: { ...entry.before, files: [...entry.before.files] },
+  })
+}
+
+async function disarm(office: Office, callId: string): Promise<Armed | undefined> {
+  const key = keyOf(office, callId)
+  const file = fileOf(office, callId)
+  let entry = armed.get(key)
+  armed.delete(key)
+  if (!entry) {
+    const saved = await readJson<Armed & { before: { files: [string, string][] } }>(file)
+    if (saved.ok) {
+      const { before } = saved.value
+      entry = { ...saved.value, inProcess: false, before: { ...before, files: new Map(before.files) } }
+    }
+  }
+  await rm(file, { force: true })
+  return entry
+}
+
+/**
+ * Compara con la foto previa. Devuelve las rutas escritas fuera de scope y las
+ * anota en la card, que no puede cerrarse hasta revertirlas.
+ */
+export async function afterCall(office: Office, call: GuardCall): Promise<string[]> {
+  if (!call.command || !(await opened(office))) return []
+  const entry = await disarm(office, call.callId)
+  if (!entry) return []
+  const root = office.paths.projectRoot
+  const after = await photograph(root, entry.scope)
+  const { changes } = diffSnapshots(entry.before, after, entry.scope)
+
+  const state = await office.loadState().catch(() => undefined)
+  // Los agentes en paralelo escriben en su card: no es una fuga de este.
+  const others = Object.values(state?.cards ?? {})
+    .filter((c) => c.id !== entry.cardId && !CLOSED.has(c.state))
+    .flatMap((c) => c.scope.mayTouch)
+  // Con el motor en otro proceso, un cambio de estado solo se atribuye al
+  // comando si el comando puede escribir (`npm test` no puede acusarse).
+  const suspicious = analyzeShellCommand(call.command ?? "").length > 0 || /oficina/i.test(call.command)
+
+  const leaked = changes.filter(({ path: file }) => {
+    const name = toPosix(file).toLowerCase()
+    if (name.startsWith(".oficina/")) {
+      if (!matchesScope(name, ENGINE_TRUTH) || name.endsWith(".tmp")) return false
+      const signature = after.files.get(file)
+      if (signature && isEngineWrite(path.join(root, file), signature)) return false
+      return entry.inProcess || suspicious
+    }
+    // La config del host es violación aunque el scope de la card la cubra.
+    if (matchesScope(name, HOST_CONFIG)) return true
+    return !matchesScope(file, entry.scope) && !matchesScope(file, others)
+  })
+  if (leaked.length === 0) return []
+  await record(office, entry.cardId, leaked.map((c) => `${c.kind} ${c.path}`))
+  return leaked.map((c) => c.path)
+}
+
+async function record(office: Office, cardId: string, violations: string[]): Promise<void> {
+  if (!cardId) return
+  await office.runUnderLock(async (state) => {
+    const card = state.cards[cardId] as GuardedCard | undefined
+    if (!card) return
+    card.violations = [...new Set([...(card.violations ?? []), ...violations])]
+    await office.saveState(state)
+  })
+}
+
+/** ¿`file` quedó igual que en HEAD? Sin git no se puede probar: sigue pendiente. */
+async function matchesHead(root: string, file: string): Promise<boolean> {
+  const git = promisify(execFile)
+  try {
+    await git("git", ["ls-files", "--error-unmatch", "--", file], { cwd: root })
+    await git("git", ["diff", "--quiet", "HEAD", "--", file], { cwd: root })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Rutas anotadas que todavía no se revirtieron. `closeCard` falla si hay alguna. */
+export async function pendingViolations(root: string, card: Card): Promise<string[]> {
+  const pending: string[] = []
+  for (const violation of (card as GuardedCard).violations ?? []) {
+    const space = violation.indexOf(" ")
+    const kind = violation.slice(0, space)
+    const file = violation.slice(space + 1)
+    const reverted = kind === "created" ? !exists(path.join(root, file)) : await matchesHead(root, file)
+    if (!reverted) pending.push(file)
+  }
+  return pending
+}

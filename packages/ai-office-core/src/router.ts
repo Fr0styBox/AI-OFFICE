@@ -13,7 +13,7 @@
  */
 
 import type { Card, CatalogAgent, Ficha, Roster, RosterEntry } from "./types.js"
-import { matchCapabilities } from "./catalog.js"
+import { capabilityTokens, isRelatedMatch, matchCapabilities, stem } from "./catalog.js"
 
 export interface RouteOptions {
   /** Un agente con este rol ya hizo N cards del mismo tipo seguidos. */
@@ -51,6 +51,19 @@ export const ROLE_BY_CARD_TYPE: Record<Card["type"], string[]> = {
 export const DEFAULT_ROTATION_THRESHOLD = 3
 export const DEFAULT_PAIR_ROTATION_THRESHOLD = 2
 
+/** Cuántas capabilities de la card comparten una palabra entera con las del agente. */
+function sharedCapabilities(agent: RosterEntry, card: Card): number {
+  const words = (text: string) => [...capabilityTokens(text.replace(/[-_]/g, " ")), text.toLowerCase()].map(stem)
+  const has = new Set(agent.capabilities.flatMap(words))
+  return card.requiredCapabilities.filter((c) => words(c).some((w) => has.has(w))).length
+}
+
+/** M1: sin capabilities pedidas vale cualquiera; con ellas, al menos la mitad. */
+function covers(agent: RosterEntry, card: Card): boolean {
+  const wanted = card.requiredCapabilities.length
+  return wanted === 0 || sharedCapabilities(agent, card) * 2 >= wanted
+}
+
 /**
  * Elige owner y reviewer para una card.
  *
@@ -78,7 +91,7 @@ export function routeCard(
   const preferredRoles = ROLE_BY_CARD_TYPE[card.type] ?? []
   let owner: RosterEntry | null =
     preferredRoles
-      .map((role) => free.find((a) => a.role === role))
+      .map((role) => free.find((a) => a.role === role && covers(a, card)))
       .find((a): a is RosterEntry => !!a) ?? null
 
   let reason = owner
@@ -88,7 +101,7 @@ export function routeCard(
   // 2. Mejor match por capabilities.
   if (!owner && card.requiredCapabilities.length > 0) {
     const match = matchCapabilities(catalog, card.requiredCapabilities)
-    if (match) {
+    if (match && isRelatedMatch(match, card.requiredCapabilities)) {
       owner = free.find((a) => a.role === match.agent.slug) ?? null
       if (owner) reason = `match de catálogo con cobertura ${(match.coverage * 100).toFixed(0)}%`
     }
@@ -99,11 +112,9 @@ export function routeCard(
     const scored = free
       .map((a) => ({
         agent: a,
-        score: a.capabilities.filter((c) =>
-          card.requiredCapabilities.some((r) => c.includes(r) || r.includes(c)),
-        ).length,
+        score: sharedCapabilities(a, card),
       }))
-      .filter((s) => s.score > 0)
+      .filter((s) => covers(s.agent, card))
       .sort((a, b) => b.score - a.score)
     if (scored[0]) {
       owner = scored[0].agent
@@ -124,7 +135,8 @@ export function routeCard(
 
   // 5. Anti-monotonía: si el owner lleva una racha, rotar.
   if (owner && (options.ownerStreak ?? 0) >= rotationThreshold) {
-    const alternative = free.find((a) => a.id !== owner!.id)
+    // Rotar no puede saltarse el umbral de capabilities.
+    const alternative = free.find((a) => a.id !== owner!.id && covers(a, card))
     if (alternative) {
       owner = alternative
       reason = `rotación anti-monotonía (racha de ${options.ownerStreak})`

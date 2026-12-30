@@ -96,4 +96,18 @@ export { logger } from './log.js';
 export { childModelFrom } from './childModel.js';
 export { buildTools, type OficinaTool, type ToolContext, type OficinaToolResult, type ToolHooks } from './tools/index.js';
 export { snapshotMesa, renderMesa, renderMesaBrief } from './mesa.js';
+
+// Mesa común a todos los hosts
+export { resolveCaller, isRunOpen, ActiveWorkersError, type Caller } from './desk/identity.js';
+export { authorizeTool, type Authorization } from './desk/policy.js';
+export { issueTicket, claimLaunch, joinTicket, ticketSessionKey, TICKET_PATTERN, LAUNCH_TTL_MS } from './desk/tickets.js';
+export { ensureIndependentReviewer } from './desk/reviewer.js';
+export { pickAssist, sendToAssist, type Assist, type Helper } from './desk/assist.js';
+export { owed } from './desk/stop.js';
+export { isRelatedMatch } from './catalog.js';
+export { checkCall, afterCall, pendingViolations, type GuardCall, type GuardVerdict } from './desk/guard.js';
+export { locateOffice } from './desk/locate.js';
+export { ProjectRootError } from './projectRoot.js';
+export { discoverSkills, selectSkills, renderSkillsSection, defaultSkillRoots, installedSkills, MIN_SKILLS } from './skills.js';
+export type { CoordinatorSeat, SeatKind, SessionBinding, Ticket } from './types.js';
 export { buildSystemPrompt } from './systemPrompt.js';

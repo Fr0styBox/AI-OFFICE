@@ -21,6 +21,7 @@ import type {
   OfficeState,
   Roster,
   RosterEntry,
+  SeatKind,
 } from "./types.js"
 import { DEFAULT_MAX_PARALLEL_AGENTS, DEFAULT_LIMITS, StateCorruptionError } from "./types.js"
 import { Bus, CHANNELS } from "./bus.js"
@@ -45,6 +46,10 @@ import { cardDir, resolveAlternateOficinaDir, resolvePaths, resolveProjectRoot, 
 import type { EvidenceStore } from "./stores.js";
 import { createStores } from "./stores.js"
 import { logger } from "./log.js"
+import { ActiveWorkersError } from "./desk/identity.js"
+import { isExpiredLaunch } from "./desk/tickets.js"
+import { pendingViolations } from "./desk/guard.js"
+import { installedSkills } from "./skills.js"
 import { withLock } from "./atomic.js"
 import { safeId } from "./ids.js"
 import type {
@@ -77,11 +82,12 @@ const LEGACY_RESERVATION_ID = "__legacy__"
  * contador global legacy (`reservations`) para no romper el tope en estados
  * viejos migrados.
  */
-function totalReservations(state: OfficeState): number {
+function totalReservations(state: OfficeState, now: number): number {
   const ledger = state.reservationLedger
   if (ledger && typeof ledger === "object") {
     let sum = 0
-    for (const v of Object.values(ledger)) sum += v
+    // Un lanzamiento que nunca se sentó deja de ocupar el slot al vencer.
+    for (const [key, v] of Object.entries(ledger)) if (!isExpiredLaunch(state, key, now)) sum += v
     return sum
   }
   return state.reservations ?? 0
@@ -199,6 +205,11 @@ export class Office {
     this.evidence = createStores(this.paths.officeDir, { runId: "pending" } as OfficeState).evidence
   }
 
+  /** Hora de la oficina (inyectable en tests). */
+  now(): number {
+    return this.options.clock?.() ?? Date.now()
+  }
+
   /** `init()` solo la primera vez. */
   async ensureReady(): Promise<void> {
     if (!this.ready) await this.init()
@@ -210,7 +221,9 @@ export class Office {
    */
   async openExisting(): Promise<boolean> {
     if (!this.ready) {
-      const root = await resolveProjectRoot(this.options.cwd)
+      // Home o raíz de disco no son un proyecto: no hay oficina que abrir.
+      const root = await resolveProjectRoot(this.options.cwd).catch(() => null)
+      if (root === null) return false
       const dirs = [path.join(root, ".oficina"), await resolveAlternateOficinaDir(root)]
       const found = await Promise.all(dirs.map(async (d) => (await listFiles(d)).some((f) => f.startsWith("state.json"))))
       if (!found.some(Boolean)) return false
@@ -563,6 +576,8 @@ export class Office {
           }
         }
 
+        if (agentId && cardId) await this.claimSeatedCard(agentId, cardId, subagent.sessionId)
+
         try {
           const result = await this.hostPromptSession(subagent.sessionId, prompt)
           if (result?.status === "failed") {
@@ -611,6 +626,9 @@ export class Office {
             await this.saveState(fresh)
           })
           if (req.cardId) {
+            // Sentar un worker reclama su card. Un ticket todavía no sentó a nadie:
+            // ahí la reclama `join`.
+            if (!childSessionId.startsWith("ticket:")) await this.claimSeatedCard(req.agentId, req.cardId, childSessionId)
             await this.leases.acquire(req.cardId, req.agentId)
           }
         }
@@ -653,6 +671,15 @@ export class Office {
       log.warn("no se pudo arrancar el subagente", { agent: agentName, error: String(err) })
       return false
     }
+  }
+
+  /** Deja `in_progress` la card pendiente de un worker recién sentado (C05). */
+  private async claimSeatedCard(agentId: string, cardId: string, sessionId: string): Promise<void> {
+    const state = await this.loadState()
+    const card = state.cards[cardId]
+    if (!card || (card.state !== "todo" && card.state !== "rework")) return
+    const claimed = await this.claimCard(state, agentId, cardId, sessionId)
+    if (!claimed.ok) log.warn("la card quedó sin reclamar", { card: cardId, agent: agentId, reason: claimed.reason })
   }
 
   /* ────────────────────────────────────────────────────────────────────────────
@@ -719,6 +746,7 @@ export class Office {
       : []
     const context = state?.context
     return buildBriefingContext({
+      skills: installedSkills(this.paths.projectRoot),
       ficha,
       card,
       objective: state?.objective || card.title,
@@ -781,22 +809,16 @@ export class Office {
     return this.withRunLock(state, async (freshState) => {
       const assigned: Card[] = []
 
-      // Un plan nuevo sobre una corrida terminada empieza de cero: las cards,
-      // la evidencia y los leases anteriores no pueden satisfacer al nuevo.
+      // Un plan nuevo sobre una corrida terminada o detenida empieza de cero:
+      // cards, evidencia, asientos y leases anteriores no satisfacen al nuevo.
       const finished =
         Object.keys(freshState.cards).length > 0 &&
         (freshState.status === "delivered" || freshState.status === "abandoned" || isRunComplete(freshState))
-      if (finished) {
-        for (const id of Object.keys(freshState.cards)) await this.archiveCard(id)
-        freshState.cards = {}
-        freshState.order = []
-        freshState.escalations = []
-        freshState.pendingGates = []
-        for (const [sid, binding] of Object.entries(freshState.sessions)) {
-          if (binding.cardId) delete freshState.sessions[sid]
-        }
-        if (freshState.status === "delivered") transitionRun(freshState, "running")
-        if (freshState.status === "abandoned") freshState.status = "planning"
+      if (finished || freshState.halt) {
+        await this.startCleanRun(freshState)
+      } else {
+        const active = this.countActiveWorkers(freshState)
+        if (active > 0) throw new ActiveWorkersError(active)
       }
       if (options?.objective) freshState.objective = options.objective
 
@@ -938,6 +960,44 @@ export class Office {
     })
   }
 
+  /**
+   * Deja `state` como corrida nueva (runId nuevo, sin asientos, reservas,
+   * tickets ni freno) y archiva lo de la anterior en `history/<runId>/`.
+   * El coordinador se conserva: es la misma sesión planificando.
+   */
+  private async startCleanRun(state: OfficeState): Promise<void> {
+    const target = path.join(this.paths.officeDir, "history", safeId(state.runId) || shortId("run"))
+    // El bus también: un pedido sin ack retendría al mismo agentId en la corrida nueva.
+    const sources = [
+      this.paths.artifactsDir,
+      path.join(this.paths.officeDir, "evidence"),
+      this.paths.fichasDir,
+      this.paths.leasesDir,
+      ...Object.values(CHANNELS).map((channel) => path.join(this.paths.busDir, channel)),
+      this.paths.inboxDir,
+    ]
+    for (const source of sources) {
+      // Las entradas, no la carpeta: el lock de corrida vive en `leases/`.
+      for (const name of await fs.readdir(source).catch(() => [] as string[])) {
+        if (name.startsWith(".")) continue
+        const into = path.join(target, path.relative(this.paths.officeDir, source))
+        await ensureDir(into)
+        await fs.rename(path.join(source, name), path.join(into, name))
+      }
+    }
+    const coordinator = state.coordinator && { ...state.coordinator, resumes: 0, notified: [] }
+    // Los relevos de coordinación se conservan: son el registro de quién manda.
+    const takeovers = state.decisions.filter((d) => d.decision === "takeover")
+    // `undefined` en vez de borrar: quien llamó copia este objeto sobre el suyo.
+    Object.assign(state, createRun(state.objective, shortId("run"), this.limits), {
+      coordinator,
+      decisions: takeovers,
+      reservationLedger: undefined,
+      reservations: undefined,
+      tickets: undefined,
+    })
+  }
+
   /** Mueve evidencia, artefactos y lease de una card a `history/`. */
   private async archiveCard(cardId: string): Promise<void> {
     const safe = safeId(cardId)
@@ -1041,11 +1101,20 @@ export class Office {
   }
 
   /** Asocia una sesión con un agente y una card. Lo usa el guard de scope. */
-  bindSession(state: OfficeState, sessionId: string, agentId: string, cardId: string | null): void {
+  bindSession(
+    state: OfficeState,
+    sessionId: string,
+    agentId: string,
+    cardId: string | null,
+    kind: SeatKind = "work",
+  ): void {
     const existing = state.sessions[sessionId]
     state.sessions[sessionId] = {
+      ...existing,
+      kind,
       agentId,
       cardId,
+      released: undefined,
       updatedAt: nowIso(this.options.clock),
       autoResumes: existing?.autoResumes ?? 0,
     }
@@ -1058,6 +1127,7 @@ export class Office {
       state.sessions[sessionId] = {
         ...existing,
         cardId: null,
+        released: true,
         updatedAt: nowIso(this.options.clock),
       }
     }
@@ -1072,10 +1142,12 @@ export class Office {
     // Un binding sobre una card cerrada o escalada ya no ocupa slot (se
     // conserva: el guard de scope sigue aplicando a esa sesión).
     const busy = Object.values(state.sessions).filter((binding) => {
+      // Liberado con `releaseSession`: ya no ocupa cupo.
+      if (binding.released) return false
       const cardState = binding.cardId ? state.cards[binding.cardId]?.state : undefined
       return cardState !== "done" && cardState !== "escalated" && cardState !== "blocked_escalated"
     })
-    return busy.length + totalReservations(state)
+    return busy.length + totalReservations(state, this.now())
   }
 
   /**
@@ -1425,7 +1497,8 @@ export class Office {
       }
 
       delete card.approval // una entrega nueva necesita un review nuevo
-      transitionCard(freshState, cardId, "review")
+      // Reentregar una card que ya está en review solo actualiza la entrega.
+      if (card.state !== "review") transitionCard(freshState, cardId, "review")
       await this.saveState(freshState)
       await this.saveRoster(roster)
       Object.assign(state, freshState)
@@ -1477,9 +1550,19 @@ export class Office {
         }
       }
 
-      // Una sesión sin binding (el coordinador) puede revisar. Solo se rechaza
-      // la sesión que está trabajando como otro agente.
+      // El veredicto sale de un agente independiente: ni el coordinador ni un
+      // asiento que edita o ayuda.
       const binding = sessionId ? freshState.sessions[sessionId] : undefined
+      if (sessionId && freshState.coordinator?.sessionId === sessionId) {
+        return { ok: false, reason: "el coordinador no puede revisar: llamá a un reviewer independiente", action: "none" }
+      }
+      if (binding && binding.agentId === reviewerId && (binding.kind ?? "work") !== "review") {
+        return {
+          ok: false,
+          reason: `el binding de la sesión ${sessionId} es un asiento ${binding.kind ?? "work"}; solo un asiento review aprueba`,
+          action: "none",
+        }
+      }
       if (binding && binding.agentId !== reviewerId) {
         return {
           ok: false,
@@ -1625,7 +1708,7 @@ export class Office {
     }
     const runner = this.options.runner
 
-    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope)
+    const technical = await runTechnicalGates(this.paths.projectRoot, tooling, runner, scope, card)
     // El guard anti-gate-verde-vacío vive en `runTechnicalGates` (fase test):
     // la oficina lo hereda por acá a propósito. No se reimplementa ni se
     // re-clasifica el resultado en este nivel, o habría dos verdades.
@@ -1730,6 +1813,16 @@ export class Office {
         return {
           ok: false,
           reason: `la card ${cardId} está en estado ${card.state}; solo se cierra desde review. El owner debe entregar con oficina_submit`,
+        }
+      }
+
+      // Escrituras fuera de scope sin revertir bloquean el cierre (C10).
+      const leaked = await pendingViolations(this.paths.projectRoot, card)
+      if (leaked.length > 0) {
+        Object.assign(state, freshState)
+        return {
+          ok: false,
+          reason: `la card ${cardId} escribió fuera de su scope; revertí antes de cerrar: ${leaked.join(", ")}`,
         }
       }
 

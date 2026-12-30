@@ -1,5 +1,18 @@
 # ai-office-host-antigravity
 
+## 5.5.0 - 2026-12-29
+
+### Added
+- Shared desk rules in `ai-office-core` (identity, role policy, scope guard, tickets, independent reviewer).
+- Every briefing lists installed skills that match the card, or asks the agent to create the missing ones.
+- `ai-office doctor` and pinned, reproducible OpenCode installs.
+
+### Fixed
+- Evidence must point to something real, and a gate with every phase not applicable no longer closes a code card.
+- A new run no longer keeps the previous run's sessions, bus or seats.
+- The office is never rooted in the home folder or a disk root.
+- The Antigravity Stop hook no longer takes the office from the home folder.
+
 ## 5.4.0 - 2026-12-29
 
 ### Fixed

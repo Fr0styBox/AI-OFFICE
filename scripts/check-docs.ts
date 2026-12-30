@@ -71,6 +71,25 @@ export function findForbiddenReferences(
   return found;
 }
 
+/**
+ * Internal dependencies must be exact: with a range, installing one version of
+ * the CLI could pull a mix of core and host versions (plan 00, R1).
+ */
+export function findLooseInternalDeps(
+  pkg: string,
+  manifest: Record<string, Record<string, string> | undefined>,
+): string[] {
+  const found: string[] = [];
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    for (const [dep, spec] of Object.entries(manifest[field] ?? {})) {
+      if (dep.startsWith("ai-office-") && !/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(spec)) {
+        found.push(`${pkg}: ${field}.${dep} debe ser una versión exacta, no "${spec}"`);
+      }
+    }
+  }
+  return found;
+}
+
 const problems: string[] = [];
 const ok = (m: string) => console.log(`  ok  ${m}`);
 const bad = (m: string) => {
@@ -127,6 +146,7 @@ for (const pkg of PUBLIC_PKGS) {
     if (!j.bin || !j.bin["ai-office"]) bad(`ai-office-cli: falta bin.ai-office`);
     else ok(`ai-office-cli: bin.ai-office`);
   }
+  for (const problem of findLooseInternalDeps(pkg, j)) bad(problem);
   // Ningún workspace:* en el manifest.
   for (const field of ["dependencies", "devDependencies", "peerDependencies"]) {
     for (const [dep, spec] of Object.entries(j[field] || {})) {

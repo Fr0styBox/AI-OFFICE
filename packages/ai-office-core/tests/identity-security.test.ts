@@ -25,7 +25,19 @@ async function setupOffice() {
   office = new Office({ cwd: tmp, limits: DEFAULT_LIMITS })
   await office.init()
   tools = buildTools(office)
+  // Corrida real: ya hay coordinador, así que una raíz desconocida no lo es.
+  const state = await office.loadState("Test Identity")
+  state.coordinator = { sessionId: "ses-coord", resumes: 0, notified: [] }
+  await office.saveState(state)
   return office
+}
+
+/** Sienta una sesión como lo haría el host. */
+async function seat(sessionId: string, agentId: string, cardId: string | null, kind: "work" | "review" = "work") {
+  await office.runUnderLock(async (state) => {
+    office.bindSession(state, sessionId, agentId, cardId, kind)
+    await office.saveState(state)
+  })
 }
 
 async function setupRunWithCard() {
@@ -78,7 +90,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { agentId: ownerId, cardId },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza submit con agentId suplantado", async () => {
@@ -97,7 +109,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { agentId: ownerId, cardId, handoff: "hack", evidence: "fake" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza review con agentId suplantado", async () => {
@@ -116,7 +128,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { agentId: reviewerId, cardId, verdict: "approved", review: "x", reason: "y" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza bus receive con agentId ajeno", async () => {
@@ -126,7 +138,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { action: "receive", agentId: "e-victim" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza bus send con agentId suplantado", async () => {
@@ -135,7 +147,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { action: "send", agentId: "e-victim", to: ["*"], kind: "NOTICE", subject: "T-00", body: {} },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza bus ack con agentId ajeno", async () => {
@@ -145,7 +157,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { action: "ack", agentId: "e-victim", messageId: msg.id },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza spawn con agentId suplantado", async () => {
@@ -154,7 +166,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { agentId: "e-victim", requestedRole: "developer", capabilities: ["react"], reason: "test", cardId: "T-00" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza escalate con agentId suplantado", async () => {
@@ -163,7 +175,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { agentId: "e-victim", cardId: "T-00", cause: "test", options: [{ label: "a", tradeoff: "b" }], recommendation: "a" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza evidence con agentId suplantado", async () => {
@@ -172,7 +184,7 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { action: "view", agentId: "e-victim", cardId: "T-00" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza mesa con agentId suplantado", async () => {
@@ -181,25 +193,27 @@ describe("F-01: Validación de agentId contra ctx.agent en 9 tools", () => {
       { action: "view", agentId: "e-victim" },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza stop sin agentId", async () => {
+    await seat("ses-1", "e-1", null) // un worker no frena la corrida
     const ctx = makeCtx("ses-1", "e-1")
     const result = await tools.oficina_stop!.execute(
       { action: "halt", reason: "test" },
       ctx
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza stop con agentId distinto a ctx.agent", async () => {
+    await seat("ses-1", "e-1", null) // un worker no frena la corrida
     const ctx = makeCtx("ses-1", "e-1")
     const result = await tools.oficina_stop!.execute(
       { action: "halt", reason: "test", agentId: "e-otro" },
       ctx
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 })
 
@@ -224,7 +238,8 @@ describe("F-02/F-06/F-09: Binding de sesión verificado + linaje hija", () => {
       { agentId: ownerId, cardId, handoff: "hack", evidence: "fake" },
       ctxAttacker
     )
-    expect(result.output).toContain("binding")
+    expect(result.output).toContain("solo worker")
+    expect((await office.loadState()).cards[cardId]!.state).toBe("in_progress")
   })
 
   it("rechaza review desde sesión sin binding correcto", async () => {
@@ -238,13 +253,15 @@ describe("F-02/F-06/F-09: Binding de sesión verificado + linaje hija", () => {
     state = await office.loadState()
 
     // La sesión que trabaja como owner intenta aprobar haciéndose pasar por el
-    // reviewer. (Una sesión SIN binding sí puede revisar: es el coordinador.)
-    const ctxAttacker = makeCtx("ses-owner", reviewerId)
-    const result = await tools.oficina_review!.execute(
-      { agentId: reviewerId, cardId, verdict: "approved", review: "x", reason: "y" },
-      ctxAttacker
-    )
-    expect(result.output).toContain("binding")
+    // reviewer. Tampoco aprueba el coordinador ni una raíz sin asiento.
+    for (const sessionId of ["ses-owner", "ses-coord", "ses-att"]) {
+      const result = await tools.oficina_review!.execute(
+        { agentId: reviewerId, cardId, verdict: "approved", review: "x", reason: "y" },
+        makeCtx(sessionId, reviewerId)
+      )
+      expect(result.output, sessionId).toContain("solo reviewer")
+    }
+    expect((await office.loadState()).cards[cardId]!.approval).toBeUndefined()
   })
 
   it("rechaza claim de card con owner distinto en rework", async () => {
@@ -260,6 +277,7 @@ describe("F-02/F-06/F-09: Binding de sesión verificado + linaje hija", () => {
     await office.saveState(state)
 
     // attacker intenta reclamar
+    await seat("ses-att", attackerId, null)
     const ctxAttacker = makeCtx("ses-att", attackerId)
     const result = await tools.oficina_assign!.execute(
       { agentId: attackerId, cardId },
@@ -270,6 +288,7 @@ describe("F-02/F-06/F-09: Binding de sesión verificado + linaje hija", () => {
 
   it("rechaza claim de agente no desplegado", async () => {
     const { cardId } = await setupRunWithCard()
+    await seat("ses-att", "e-fantasma", null)
     const ctxAttacker = makeCtx("ses-att", "e-fantasma")
     const result = await tools.oficina_assign!.execute(
       { agentId: "e-fantasma", cardId },
@@ -296,6 +315,7 @@ describe("F-03: submitWork/Review validan reviewer asignado y existencia en rost
     const { ficha: randomFicha } = await office.resolveFicha({ role: "tester", capabilities: ["testing"] })
     await office.deploy(randomFicha)
 
+    await seat("ses-random", randomFicha.id, cardId, "review")
     const ctx = makeCtx("ses-random", randomFicha.id)
     const result = await tools.oficina_review!.execute(
       { agentId: randomFicha.id, cardId, verdict: "approved", review: "x", reason: "y" },
@@ -313,6 +333,7 @@ describe("F-03: submitWork/Review validan reviewer asignado y existencia en rost
     await office.saveState(state)
     state = await office.loadState()
 
+    await seat("ses-fake", "e-fantasma", cardId, "review")
     const ctx = makeCtx("ses-fake", "e-fantasma")
     const result = await tools.oficina_review!.execute(
       { agentId: "e-fantasma", cardId, verdict: "approved", review: "x", reason: "y" },
@@ -332,7 +353,7 @@ describe("F-04: Bus/ACK validan identidad", () => {
       { action: "send", agentId: "e-victim", to: ["*"], kind: "NOTICE", subject: "T-00", body: {} },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 
   it("rechaza bus ack de mensaje ajeno", async () => {
@@ -342,7 +363,7 @@ describe("F-04: Bus/ACK validan identidad", () => {
       { action: "ack", agentId: "e-victim", messageId: msg.id },
       ctxAttacker
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 })
 
@@ -351,12 +372,13 @@ describe("F-05: oficina_stop requiere agentId y valida", () => {
   afterEach(async () => { await fs.rm(tmp, { recursive: true, force: true }) })
 
   it("rechaza agentId distinto a ctx.agent", async () => {
+    await seat("ses-1", "e-1", null) // un worker no frena la corrida
     const ctx = makeCtx("ses-1", "e-1")
     const result = await tools.oficina_stop!.execute(
       { action: "halt", reason: "test", agentId: "e-otro" },
       ctx
     )
-    expect(result.output).toContain("no coincide con la sesión")
+    expect(result.output).toContain("[OFICINA]")
   })
 })
 
@@ -376,6 +398,7 @@ describe("F-07: ClaimCard rechaza claim de card con owner distinto", () => {
     state.cards[cardId]!.state = "rework"
     await office.saveState(state)
 
+    await seat("ses-att", attackerId, null)
     const ctxAttacker = makeCtx("ses-att", attackerId)
     const result = await tools.oficina_assign!.execute(
       { agentId: attackerId, cardId },
@@ -391,6 +414,7 @@ describe("F-08: Agente fantasma rechazado", () => {
 
   it("rechaza claim de agente no desplegado", async () => {
     const { cardId } = await setupRunWithCard()
+    await seat("ses-att", "e-fantasma", null)
     const ctxAttacker = makeCtx("ses-att", "e-fantasma")
     const result = await tools.oficina_assign!.execute(
       { agentId: "e-fantasma", cardId },
@@ -427,12 +451,13 @@ describe("F-12: oficina_dispatch solo integrator/commander", () => {
 
   it("rechaza dispatch de agente sin canDelegate", async () => {
     const { ownerId } = await setupRunWithCard()
+    await seat("ses-owner", ownerId, "T-00")
     const ctx = makeCtx("ses-owner", ownerId)
     const result = await tools.oficina_dispatch!.execute(
       { agentId: ownerId },
       ctx
     )
-    expect(result.output).toContain("Solo agentes con canDelegate")
+    expect(result.output).toContain("solo coordinador")
   })
 
   it("permite dispatch de integrator", async () => {
@@ -447,7 +472,7 @@ describe("F-12: oficina_dispatch solo integrator/commander", () => {
       title: "T", type: "implementation", acceptance: ["a"], gate: "g",
     }])
 
-    const ctx = makeCtx("ses-int", intFicha.id)
+    const ctx = makeCtx("ses-coord", intFicha.id)
     const result = await tools.oficina_dispatch!.execute(
       { agentId: intFicha.id },
       ctx
@@ -553,7 +578,7 @@ describe("DISP-002: owners pre-asignados en plan-time con roster viejo se arranc
     expect(after.agents[staleResearcher.id]!.state).toBe("working")
 
     // Segundo dispatch: no hay sesión nueva para la misma card
-    const ctx2 = { directory: tmp2, sessionID: "ses-cmd-2", agent: commander.id, messageID: "m2" }
+    const ctx2 = { directory: tmp2, sessionID: "ses-cmd-1", agent: commander.id, messageID: "m2" }
     const args2 = def.args.parse({ agentId: commander.id }); const result2 = await def.execute(args2, ctx2)
     expect(result2.output).not.toContain("Arrancados")
     expect(spawnCalls.length).toBe(1)

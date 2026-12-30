@@ -806,6 +806,59 @@ function inertQuotedRanges(command: string): Array<[number, number]> {
   return nested.test(outside) ? [] : ranges
 }
 
+/** `npm|pnpm install --dry-run` no escribe; el `install` de coreutils no tiene esa opción. */
+function isPackageDryRun(before: string, args: string): boolean {
+  return /\b(npm|pnpm)(\.cmd)?\s+$/i.test(before) && /(^|\s)--dry-run(=true)?(\s|$)/.test(args)
+}
+
+interface Assigned {
+  sh: Map<string, string>
+  /** PowerShell no distingue mayúsculas: claves en minúsculas. */
+  ps: Map<string, string>
+}
+
+/**
+ * Variables asignadas con un literal al principio del comando y nunca
+ * reasignadas. Solo esas tienen un valor seguro; el resto queda como está.
+ */
+function leadingAssignments(command: string): Assigned {
+  const found: Assigned = { sh: new Map(), ps: new Map() }
+  if (/\b(eval|source|iex|invoke-expression)\b|(^|[;&|\n])\s*\.\s/i.test(command)) return found
+  const statement = /^\s*(\$?)([A-Za-z_]\w*)(\s*=\s*)("[^"$`%]*"|'[^']*'|[^\s;|&"'$`%()<>]+)[ \t]*(?:;|\r?\n)/
+  let rest = command
+  for (let m = statement.exec(rest); m; m = statement.exec(rest)) {
+    const whole = m[0]
+    const [sigil, name, equals, value] = [m[1], m[2] ?? "", m[3], m[4] ?? ""]
+    // En sh no hay espacios alrededor del `=`; en PowerShell el nombre lleva `$`.
+    if (!sigil && equals !== "=") break
+    // La propia asignación es la única mención permitida: sin `$`, o seguida de
+    // `=`, `,`, `++`, `--` o `in` (asignación múltiple y `foreach` de PowerShell).
+    const bindings = command.match(
+      new RegExp(
+        // Un guion al lado es parte de un cmdlet (`Out-File`), no la variable.
+        `(?<![\\w{$-])${name}(?![\\w-])|\\$\\{?${name}\\}?\\s*(?:[-+*/%]?=|,|\\+\\+|--|\\s+in\\b)`,
+        sigil ? "gi" : "g",
+      ),
+    )
+    if (bindings?.length === 1) {
+      if (sigil) found.ps.set(name.toLowerCase(), unquote(value))
+      else found.sh.set(name, unquote(value))
+    }
+    rest = rest.slice(whole.length)
+  }
+  return found
+}
+
+function expandAssigned(target: string, variables: Assigned): string {
+  return target.replace(
+    /\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?![\w:])/g,
+    (whole, braced: string | undefined, plain: string | undefined) => {
+      const name = braced ?? plain ?? ""
+      return variables.sh.get(name) ?? variables.ps.get(name.toLowerCase()) ?? whole
+    },
+  )
+}
+
 /**
  * Extrae los paths que un comando de shell puede escribir.
  *
@@ -830,7 +883,7 @@ export function analyzeShellCommand(command: string): ShellCandidate[] {
       out.push({ target: "", op, uncertain: true, path: extra?.path ?? ".", reason: extra?.reason ?? "uncertain target" })
       return
     }
-    const clean = unquote(target).trim()
+    const clean = expandAssigned(unquote(target).trim(), variables)
     if (
       !clean ||
       clean === "-" ||
@@ -851,6 +904,8 @@ export function analyzeShellCommand(command: string): ShellCandidate[] {
     })
   }
 
+  const variables = leadingAssignments(command)
+
   const redirect = /(?:^|[^0-9>|&=-])(?:\d*>>?|&>>?|\|>)\s*("[^"]*"|'[^']*'|[^\s;|&>]+)/g
   const quoted = inertQuotedRanges(command)
   for (const m of command.matchAll(redirect)) {
@@ -865,6 +920,7 @@ export function analyzeShellCommand(command: string): ShellCandidate[] {
 
   for (const m of command.matchAll(/\b(cp|mv|install)\s+((?:[^\s;|&>\r\n]|\s)+?)(?:\s*[;|&>\r\n]|$)/g)) {
     const verb = m[1] ?? "cp"
+    if (verb === "install" && isPackageDryRun(command.slice(0, m.index), m[2] ?? "")) continue
     const args = plainTokens(m[2] ?? "")
     if (args.length === 0) {
       add(undefined, verb, true)

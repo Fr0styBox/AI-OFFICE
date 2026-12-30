@@ -111,6 +111,25 @@ describe('verify.mjs Stop hook performs REAL gate verification', () => {
     expect(JSON.parse(r.stdout)).toEqual({})
   })
 
+  it('ignores the office kept in the user home', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'agy-home-'))
+    tmpDirs.push(home)
+    mkdirSync(path.join(home, '.oficina'), { recursive: true })
+    writeFileSync(path.join(home, '.oficina', 'state.json'), JSON.stringify({ pendingGates: ['test'], cards: {} }))
+    const project = path.join(home, 'code', 'app')
+    mkdirSync(project, { recursive: true })
+    for (const cwd of [project, home]) {
+      const r = spawnSync(process.execPath, [verifyScript], {
+        cwd,
+        input: '{}',
+        encoding: 'utf-8',
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+      })
+      expect(r.status).toBe(0)
+      expect(JSON.parse(r.stdout)).toEqual({})
+    }
+  })
+
   it('blocks stop when pendingGates remain', () => {
     const root = makeOffice({ pendingGates: ['build', 'test'], cards: {} })
     const r = runVerify(root)

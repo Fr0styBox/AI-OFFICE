@@ -16,8 +16,10 @@ This writes the plugin entry to `~/.config/opencode/plugins/oficina.js` (or `<di
 
 ```bash
 cd ~/.config/opencode
-npm install ai-office-core ai-office-host-opencode @opencode/plugin
+npm install
 ```
+
+The installer pins both office packages in that folder to the version of the CLI. Check them with `npx ai-office-cli doctor`.
 
 Requires Node.js 22 or later and OpenCode with the `@opencode/plugin` v2 SDK.
 

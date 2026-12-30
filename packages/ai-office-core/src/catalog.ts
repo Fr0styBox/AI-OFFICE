@@ -1018,6 +1018,25 @@ export interface RolePanel {
   fallback?: boolean
 }
 
+/** Divisiones que pueden tomar cualquier card de ingeniería. */
+const ENGINEERING_DIVISIONS = new Set(["engineering", "testing", "security", "factory"])
+
+const inScope = (division: string, target: string[]): boolean =>
+  ENGINEERING_DIVISIONS.has(division) || divisionAffinity(division, target) > 0
+
+/**
+ * ¿El match tiene relación clara con lo pedido? (M1)
+ *
+ * Hace falta cubrir al menos la mitad de las capabilities y, si el agente es de
+ * un dominio especializado (gis, marketing, juegos...), que la card pida ese
+ * dominio. Sin esto, una palabra suelta como "data" sentaba a un Spatial Data
+ * Scientist en una card de adaptadores.
+ */
+export function isRelatedMatch(match: CatalogMatch, target: string[]): boolean {
+  if (match.matched.length === 0 || match.matched.length * 2 < target.length) return false
+  return inScope(match.agent.division, target)
+}
+
 export function buildPanel(
   catalog: CatalogAgent[],
   target: string[],
@@ -1055,23 +1074,24 @@ export function buildPanel(
 
   let primary = best
   let fallback = false
-  if (best.coverage < minCoverage) {
+  if (best.coverage < minCoverage || !isRelatedMatch(best, target)) {
     const candidato = ranked.find(
-      (m) => m.matched.length > 0 && m.coverage >= minCoverage / 2,
+      (m) => m.coverage >= minCoverage / 2 && isRelatedMatch(m, target),
     )
     if (!candidato) {
       return { primary: null, complements: [], uncovered: [...target] }
     }
     primary = candidato
-    fallback = true
+    fallback = primary.coverage < minCoverage
   }
 
   const covered = new Set(primary.matched)
   const complements: CatalogMatch[] = []
 
-  for (const candidate of ranked.slice(1)) {
+  for (const candidate of ranked) {
     if (complements.length >= maxComplements) break
-    if (candidate.coverage < minComplementCoverage) continue
+    if (candidate === primary || candidate.coverage < minComplementCoverage) continue
+    if (!inScope(candidate.agent.division, target)) continue
     // Solo si aporta algo que el primario no cubre.
     const aporta = candidate.matched.filter((m) => !covered.has(m))
     if (aporta.length === 0) continue

@@ -5,9 +5,9 @@
  * `.oficina/cc/` and every mutation happens under a lock.
  */
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
-import { Office, withLock, readJson, writeJsonAtomic, exists } from 'ai-office-core';
-import type { OfficeState } from 'ai-office-core';
+import { createHash } from 'node:crypto';
+import { Office, withLock, readJson, writeJsonAtomic, exists, issueTicket, joinTicket, ticketSessionKey } from 'ai-office-core';
+import type { OfficeState, SeatKind } from 'ai-office-core';
 
 /** Where Claude Code offices materialize agents. `.opencode/` belongs to OpenCode. */
 export const AGENTS_DIR = path.join('.oficina', 'agents');
@@ -16,7 +16,7 @@ export const AGENTS_DIR = path.join('.oficina', 'agents');
 export const COORDINATOR = 'build';
 
 /** `work` edits inside its card scope; `review` and `help` are read-only. */
-export type TicketKind = 'work' | 'review' | 'help';
+export type TicketKind = SeatKind;
 
 export interface Ticket {
   id: string;
@@ -31,6 +31,8 @@ export interface Member {
   agentId: string;
   cardId: string | null;
   kind: TicketKind;
+  /** Run this member was seated in. */
+  runId?: string;
   /** How many times SubagentStop already sent this agent back to work. */
   blocks: number;
   /** Bus message ids already pushed into its context. */
@@ -59,8 +61,7 @@ const empty = (): Registry => ({
 });
 
 export const sessionKey = (ccAgentId: string): string => `cc:${ccAgentId}`;
-export const ticketKey = (ticketId: string): string => `ticket:${ticketId}`;
-export const newTicketId = (): string => `tk-${randomBytes(6).toString('hex')}`;
+export const ticketKey = ticketSessionKey;
 
 /** Matches the line the coordinator passes as the `Agent` prompt. */
 export const TICKET_PATTERN = /AI-OFFICE ticket (tk-[0-9a-f]{12})/;
@@ -110,56 +111,65 @@ export async function updateRegistry<T>(office: Office, mutate: (registry: Regis
   });
 }
 
-/** Adds a ticket, replacing an unlaunched one for the same agent, card and kind. */
-export function addTicket(office: Office, input: Omit<Ticket, 'id'>): Promise<Ticket> {
+/**
+ * Adds a ticket, replacing an unlaunched one for the same agent, card and kind.
+ * The engine owns the ticket; the registry mirrors it for the Agent hook.
+ */
+export async function addTicket(office: Office, input: Omit<Ticket, 'id'>): Promise<Ticket> {
+  const { name, ...request } = input;
+  const issued = await issueTicket(office, request);
+  const live = (await office.loadState()).tickets ?? {};
   return updateRegistry(office, (registry) => {
-    const previous = Object.values(registry.tickets).find(
-      (t) => t.agentId === input.agentId && t.cardId === input.cardId && t.kind === input.kind,
-    );
-    const ticket: Ticket = { ...input, id: previous?.id ?? newTicketId() };
+    // Tickets of a previous run are dead.
+    for (const id of Object.keys(registry.tickets)) if (!live[id]) delete registry.tickets[id];
+    const ticket: Ticket = { ...input, name, id: issued.id };
     registry.tickets[ticket.id] = ticket;
     return ticket;
   });
 }
 
+/** A member seated in an earlier run has no seat in this one. */
+export const isStale = (member: Member, state: OfficeState): boolean =>
+  member.runId !== undefined && member.runId !== state.runId;
+
 /** Turns a ticket into a live member bound to a Claude Code subagent. */
 export async function join(office: Office, ccAgentId: string, ticketId: string): Promise<Member> {
-  const member = await updateRegistry(office, (registry) => {
-    const existing = registry.members[ccAgentId];
-    const ticket = registry.tickets[ticketId];
-    if (existing) {
-      if (!ticket) return existing;
-      if (ticket.agentId !== existing.agentId) {
-        throw new Error(`This subagent already works as ${existing.agentId}; it cannot take another identity.`);
-      }
+  const registry = await readRegistry(office);
+  const state = await office.loadState();
+  const seated = registry.members[ccAgentId];
+  const existing = seated && !isStale(seated, state) ? seated : undefined;
+  const ticket = registry.tickets[ticketId];
+  if (existing) {
+    if (!ticket) return existing;
+    if (ticket.agentId !== existing.agentId) {
+      throw new Error(`This subagent already works as ${existing.agentId}; it cannot take another identity.`);
     }
-    if (!ticket) throw new Error(`Unknown or already used ticket: ${ticketId}`);
-    delete registry.tickets[ticketId];
+  }
+  if (!ticket) throw new Error(`Unknown or already used ticket: ${ticketId}`);
+  // Single use and current run are enforced by the engine.
+  await joinTicket(office, sessionKey(ccAgentId), ticketId);
+  return updateRegistry(office, (r) => {
+    delete r.tickets[ticketId];
     const joined: Member = {
       agentId: ticket.agentId,
       cardId: ticket.cardId,
       kind: ticket.kind,
+      runId: state.runId,
       blocks: 0,
       notified: existing?.notified ?? [],
       assisted: existing?.assisted ?? [],
     };
-    registry.members[ccAgentId] = joined;
+    r.members[ccAgentId] = joined;
     return joined;
   });
-  await office.runUnderLock(async (state) => {
-    office.endSession(state, ticketKey(ticketId));
-    office.bindSession(state, sessionKey(ccAgentId), member.agentId, member.cardId);
-    await office.saveState(state);
-  });
-  return member;
 }
 
 /** Re-binds a member whose slot was freed on stop (resumed with SendMessage). */
 export async function ensureBound(office: Office, ccAgentId: string, member: Member): Promise<OfficeState> {
   const state = await office.loadState();
-  if (state.sessions[sessionKey(ccAgentId)]) return state;
+  if (isStale(member, state) || state.sessions[sessionKey(ccAgentId)]) return state;
   await office.runUnderLock(async (fresh) => {
-    office.bindSession(fresh, sessionKey(ccAgentId), member.agentId, member.cardId);
+    office.bindSession(fresh, sessionKey(ccAgentId), member.agentId, member.cardId, member.kind);
     await office.saveState(fresh);
   });
   return office.loadState();

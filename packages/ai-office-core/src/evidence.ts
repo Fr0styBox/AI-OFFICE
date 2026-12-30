@@ -23,12 +23,13 @@
  *    promedio: promediar dejaría pasar una card con un test y cinco gates
  *    cuando ningún requisito tiene un test.
  *
- * 2. El módulo no llama a `Date.now()`. Todo timestamp entra por `clock` o
- *    por `recordedAt`; sin ninguno se usa un epoch fijo. Un grafo que depende
- *    del reloj no es reproducible y sus tests miden el reloj, no el grafo.
+ * 2. Un timestamp entra por `recordedAt` o por `clock`; sin ninguno se usa la
+ *    hora real. Una fecha sintética (1970) no permitía auditar cuándo se
+ *    registró la evidencia.
  *
- * 3. No hay IO. Todo entra por parámetros y sale por el return. El módulo no
- *    sabe dónde viven los artefactos: recibe rutas como strings.
+ * 3. El grafo no hace IO: todo entra por parámetros y sale por el return. La
+ *    única excepción es `validateEvidence`, que corre al registrar y comprueba
+ *    que la referencia exista de verdad.
  *
  * 4. La evidencia se vincula por el TEXTO EXACTO del criterio de aceptación,
  *    no por índice, porque el texto es lo que el humano lee y lo que el
@@ -43,6 +44,7 @@
  *    sin que tenga relación alguna con él.
  */
 
+import fs from "node:fs/promises"
 import path from "node:path"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -145,7 +147,7 @@ export interface EvidenceCard {
 export interface GraphOptions {
   /**
    * Cuántos criterios de aceptación son obligatorios, contados desde el
-   * primero. Por defecto 2.
+   * primero. Por defecto todos.
    */
   mandatoryCount?: number
   /**
@@ -156,7 +158,7 @@ export interface GraphOptions {
   mandatoryIndexes?: number[]
   /** Nivel mínimo para considerar un requisito `satisfied`. Por defecto 2. */
   requiredLevel?: VerificationLevel
-  /** Reloj inyectable. Sin reloj ni `recordedAt`, se usa un epoch fijo. */
+  /** Reloj inyectable. Sin reloj ni `recordedAt`, se usa la hora real. */
   clock?: () => number
   /** Timestamp fijo para toda la evidencia del grafo. */
   recordedAt?: string
@@ -221,19 +223,8 @@ export interface GateEvidenceInput {
 // Constantes
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Cuántos criterios de aceptación son obligatorios por defecto. */
-export const DEFAULT_MANDATORY_COUNT = 2
-
 /** Nivel de evidencia exigido por defecto: comportamiento, no estático. */
 export const DEFAULT_REQUIRED_LEVEL: VerificationLevel = 2
-
-/**
- * Epoch por defecto para la evidencia sin reloj inyectado.
- *
- * Feo a propósito: mejor una fecha obviamente sintética que un timestamp
- * silenciosamente dependiente del momento en que corrió el test.
- */
-export const DEFAULT_RECORDED_AT = "1970-01-01T00:00:00.000Z"
 
 /** Agente por defecto cuando nadie dice quién registró la evidencia. */
 export const DEFAULT_RECORDED_BY = "unknown"
@@ -302,12 +293,11 @@ export function evidenceId(cardId: string, requirementIndex: number, kind: Evide
 /**
  * Resuelve el timestamp de una evidencia.
  *
- * Precedencia: `recordedAt` explícito > `clock` inyectado > epoch fijo.
+ * Precedencia: `recordedAt` explícito > `clock` inyectado > hora real.
  */
 function resolveRecordedAt(opts: { recordedAt?: string; clock?: () => number }): string {
   if (opts.recordedAt) return opts.recordedAt
-  if (opts.clock) return new Date(opts.clock()).toISOString()
-  return DEFAULT_RECORDED_AT
+  return new Date(opts.clock ? opts.clock() : Date.now()).toISOString()
 }
 
 /** Índices de criterios obligatorios. */
@@ -315,7 +305,7 @@ function resolveMandatoryIndexes(total: number, options: GraphOptions): Set<numb
   if (options.mandatoryIndexes) {
     return new Set(options.mandatoryIndexes.filter((i) => i >= 0 && i < total))
   }
-  const count = Math.min(Math.max(options.mandatoryCount ?? DEFAULT_MANDATORY_COUNT, 0), total)
+  const count = Math.min(Math.max(options.mandatoryCount ?? total, 0), total)
   return new Set(Array.from({ length: count }, (_, i) => i))
 }
 
@@ -331,10 +321,9 @@ function escapeCell(text: string): string {
 /**
  * Crea un nodo de requisito por cada criterio de aceptación de la card.
  *
- * Los primeros `mandatoryCount` criterios (2 por defecto) quedan obligatorios.
- * La obligatoriedad existe porque no todos los criterios cortan el objetivo:
- * "el botón dice Hola" puede quedar sin probar y la card sigue sirviendo,
- * pero "el login valida credenciales" no.
+ * Por defecto todos los criterios son obligatorios (contrato C06: cada
+ * criterio tiene evidencia). `mandatoryCount` o `mandatoryIndexes` permiten
+ * que quien arma el grafo declare criterios opcionales de forma explícita.
  */
 export function buildRequirementNodes(card: EvidenceCard, options: GraphOptions = {}): RequirementNode[] {
   const mandatory = resolveMandatoryIndexes(card.acceptance.length, options)
@@ -711,6 +700,166 @@ export function evidenceFromExternal(
     passed: true,
     opts,
   })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Validación al registrar
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Lo que hace falta para decidir si una evidencia se puede registrar. */
+export interface EvidenceCheckInput {
+  kind: EvidenceKind
+  ref: string
+  cardId: string
+  projectRoot: string
+  /** Directorio `.oficina` de la corrida. */
+  officeDir: string
+  recordedBy: string
+  owner?: string | null
+  reviewer?: string | null
+}
+
+export type EvidenceCheck = { ok: true; ref: string } | { ok: false; reason: string }
+
+function reject(reason: string): EvidenceCheck {
+  return { ok: false, reason }
+}
+
+/** `true` si `child` está estrictamente dentro de `parent`. */
+function isInside(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child)
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
+/** El `evidence.md` que escribe `submitWork` cuando el owner no adjunta nada, y nada más. */
+const PENDING_EVIDENCE = /^\s*# Evidencia — [^\n]*\s+\(pendiente: el owner no adjuntó evidencia\)\s*$/
+
+/**
+ * Etiquetas de comando que la fase test de `gates.md` puede respaldar. Lista
+ * cerrada y sin argumentos libres: una ruta o un nombre de test se comprueban
+ * contra el archivo, nunca contra el gate.
+ */
+const TEST_COMMAND =
+  /^(?:(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w-]+)?|(?:npx )?(?:vitest(?: run)?|jest)|(?:python -m )?pytest|cargo test|go test(?: \.\/\.\.\.)?|node --test)$/
+
+/** Filas de las tablas de un `gates.md`: fase y resultado. */
+function gateRows(content: string): { phase: string; outcome: string }[] {
+  // Solo las tablas: la salida de los comandos viene después y la escribe el
+  // proyecto, que podría imprimir una fila falsa.
+  const tables = content.split("## Salida de los comandos")[0] ?? ""
+  return tables.split(/\r?\n/).flatMap((line) => {
+    const [, index, phase, , outcome] = line.split(/(?<!\\)\|/).map((cell) => cell.trim())
+    return index && /^\d+$/.test(index) && phase && outcome ? [{ phase, outcome }] : []
+  })
+}
+
+/** Archivos que existen pero documentan que no hay prueba, o que algo falló. */
+function provesNothing(file: string, content: string): boolean {
+  if (PENDING_EVIDENCE.test(content)) return true
+  return (
+    path.basename(file).toLowerCase() === "gates.md" &&
+    gateRows(content).some((row) => row.outcome !== "PASS" && row.outcome !== "NA")
+  )
+}
+
+/**
+ * Resuelve una ruta citada como evidencia a un archivo real y no vacío.
+ *
+ * Debe estar dentro del proyecto (o en los artefactos de esta card), siguiendo
+ * symlinks. El resto de `.oficina/` no cuenta: `state.json` existe siempre y
+ * no demuestra nada.
+ */
+async function evidenceFile(input: EvidenceCheckInput, ref: string): Promise<string | undefined> {
+  try {
+    const file = await fs.realpath(path.resolve(input.projectRoot, ref))
+    const stat = await fs.stat(file)
+    if (!stat.isFile() || stat.size === 0) return undefined
+
+    const root = await fs.realpath(input.projectRoot)
+    const office = await fs.realpath(input.officeDir).catch(() => path.resolve(input.officeDir))
+    const allowed = isInside(office, file)
+      ? isInside(path.join(office, "artifacts", input.cardId), file)
+      : isInside(root, file)
+    if (!allowed) return undefined
+    return provesNothing(file, await fs.readFile(file, "utf8")) ? undefined : file
+  } catch {
+    // Inexistente o ilegible: no respalda nada.
+    return undefined
+  }
+}
+
+/** Fases que `gates.md` registra en PASS y en ninguna fila en FAIL o NOT_RUN. */
+async function passedGatePhases(input: EvidenceCheckInput): Promise<Set<string>> {
+  const file = path.join(input.officeDir, "artifacts", input.cardId, "gates.md")
+  const passed = new Set<string>()
+  const failed = new Set<string>()
+
+  for (const { phase, outcome } of gateRows(await fs.readFile(file, "utf8").catch(() => ""))) {
+    if (outcome === "PASS") passed.add(phase)
+    else if (outcome !== "NA") failed.add(phase)
+  }
+
+  for (const phase of failed) passed.delete(phase)
+  return passed
+}
+
+/**
+ * ¿Se puede registrar esta evidencia? Falla cerrado.
+ *
+ * - Solo el owner o el reviewer de la card registran.
+ * - `artifact` e `inspection` citan un archivo real (`inspection` admite `:línea`).
+ * - `gate` cita una fase en PASS de `gates.md`. `na` no es PASS.
+ * - `test` cita un archivo de test real (`archivo::nombre` opcional), o una
+ *   etiqueta de comando (`npm test`) si `gates.md` tiene la fase test en PASS.
+ * - El `evidence.md` pendiente y un `gates.md` con fallos no respaldan nada.
+ * - `external` exige una URL http(s). Vale nivel 1: sola no cierra nada.
+ *
+ * Devuelve el `ref` normalizado que hay que guardar.
+ */
+export async function validateEvidence(input: EvidenceCheckInput): Promise<EvidenceCheck> {
+  const authors = [input.owner, input.reviewer].filter(Boolean)
+  if (!authors.includes(input.recordedBy)) {
+    return reject(`solo el owner o el reviewer de ${input.cardId} registran evidencia, no "${input.recordedBy}"`)
+  }
+
+  const ref = input.ref.trim().replace(/\\/g, "/")
+  if (!ref) return reject("falta el `ref`")
+
+  switch (input.kind) {
+    case "external":
+      return /^https?:\/\/\S+$/i.test(ref) ? { ok: true, ref } : reject("`external` exige una URL http(s)")
+
+    case "gate": {
+      const phase = ref.replace(/^gate:/, "")
+      return (await passedGatePhases(input)).has(phase)
+        ? { ok: true, ref: `gate:${phase}` }
+        : reject(`la fase "${phase}" no está en PASS en gates.md de ${input.cardId}: corré oficina_gate primero`)
+    }
+
+    case "test": {
+      const [file = "", ...name] = ref.split("::")
+      const found = await evidenceFile(input, file)
+      if (found) {
+        const title = name.join("::")
+        if (!title || (await fs.readFile(found, "utf8")).includes(title)) return { ok: true, ref }
+        return reject(`"${title}" no aparece en ${file}`)
+      }
+      return TEST_COMMAND.test(ref) && (await passedGatePhases(input)).has("test")
+        ? { ok: true, ref }
+        : reject(`no existe el test "${ref}": citá el archivo de test (archivo::nombre) o corré antes el gate`)
+    }
+
+    case "artifact":
+    case "inspection": {
+      const file = input.kind === "inspection" ? ref.replace(/:\d+(-\d+)?$/, "") : ref
+      return (await evidenceFile(input, file))
+        ? { ok: true, ref }
+        : reject(`"${ref}" no es un archivo con contenido dentro del proyecto o de los artefactos de la card`)
+    }
+
+    default:
+      return reject(`tipo de evidencia desconocido: ${String(input.kind)}`)
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

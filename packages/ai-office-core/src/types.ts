@@ -208,6 +208,8 @@ export interface Card {
   /** Resultado final. */
   result: string | null
   /** Ids de cards donde este agente pidiÃƒÂ³ ayuda. */
+  /** Rutas escritas fuera de scope por shell: bloquean el cierre hasta revertirlas. */
+  violations?: string[]
   helpRequests: string[]
   /** CuÃƒÂ¡ntos saltos lleva la cadena de ayuda de esta card. */
   helpHops: number
@@ -408,6 +410,10 @@ export interface OfficeState {
    * el motor necesita saber contra quÃƒÂ© card estÃƒÂ¡ trabajando esa sesiÃƒÂ³n.
    */
   sessions: Record<string, SessionBinding>
+  /** Sesión coordinadora. Sobrevive a un plan nuevo. */
+  coordinator?: CoordinatorSeat
+  /** Tickets de lanzamiento sin usar, por id. */
+  tickets?: Record<string, Ticket>
   /**
    * Reservas de slots en vuelo (spawns en curso no materializados todavÃƒÂ­a).
    *
@@ -455,12 +461,47 @@ export interface SessionBinding {
   updatedAt: string
   /** CuÃƒÂ¡ntas veces el motor auto-reanudÃƒÂ³ esta sesiÃƒÂ³n. */
   autoResumes: number
+  /** Tipo de asiento. Un binding sin `kind` es `work`. */
+  kind?: SeatKind
+  /** Liberado a mano: conserva la sesión pero no ocupa cupo. */
+  released?: boolean
+  /** Veces que se bloqueó su parada. */
+  blocks?: number
+  /** Cards compañeras a las que ya fue a ayudar. */
+  assisted?: string[]
+  /** Mensajes del bus ya avisados. */
+  notified?: string[]
+}
+
+/** `work` edita dentro del scope de su card; `review` y `help` no escriben. */
+export type SeatKind = "work" | "review" | "help"
+
+/** Sesión que coordina la corrida. La identidad la pone el host, no el modelo. */
+export interface CoordinatorSeat {
+  sessionId: string
+  resumes: number
+  lastResumeAt?: string
+  notified: string[]
+}
+
+/** Permiso de un solo uso para sentar un agente lanzado por el host. */
+export interface Ticket {
+  id: string
+  kind: SeatKind
+  agentId: string
+  cardId: string | null
+  /** Briefing que escribió el motor. */
+  prompt: string
+  runId: string
+  issuedAt: string
+  /** Momento en que se autorizó el lanzamiento (reserva un slot). */
+  claimedAt?: string
 }
 
 export interface DecisionRecord {
   at: string
   cardId: string
-  decision: "approved" | "rework" | "replan" | "escalated" | "spawn_approved" | "spawn_rejected"
+  decision: "approved" | "rework" | "replan" | "escalated" | "spawn_approved" | "spawn_rejected" | "takeover"
   reason: string
   actor: string
 }

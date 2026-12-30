@@ -216,10 +216,70 @@ describe('install safety and --target handling', () => {
     expect(code, stderr).toBe(0)
     await expect(fs.access(path.join(dir, '.opencode', 'plugins', 'oficina.js'))).resolves.toBeUndefined()
     const manifest = path.join(dir, '.opencode', 'package.json')
-    expect(JSON.parse(await fs.readFile(manifest, 'utf-8'))).toEqual({ private: true })
-    await fs.writeFile(manifest, '{"name":"keep"}')
+    const version = (await cli(['--version'])).stdout.trim()
+    const pins = { 'ai-office-core': version, 'ai-office-host-opencode': version }
+    expect(JSON.parse(await fs.readFile(manifest, 'utf-8'))).toEqual({ private: true, dependencies: pins })
+    // What the user had is kept, and the previous file stays as a backup.
+    const mine = '{"name":"keep","dependencies":{"other":"^1.0.0","ai-office-core":"^5.0.0"}}'
+    await fs.writeFile(manifest, mine)
     await cli(['install', '--platform', 'opencode', '--target', dir, '--json'])
-    expect(await fs.readFile(manifest, 'utf-8')).toBe('{"name":"keep"}')
+    expect(JSON.parse(await fs.readFile(manifest, 'utf-8'))).toEqual({ name: 'keep', dependencies: { other: '^1.0.0', ...pins } })
+    expect(await fs.readFile(`${manifest}.bak`, 'utf-8')).toBe(mine)
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('opencode backs up the previous entry, and installing again changes nothing', async () => {
+    const dir = await tmpDir()
+    const entry = path.join(dir, '.opencode', 'plugins', 'oficina.js')
+    await fs.mkdir(path.dirname(entry), { recursive: true })
+    await fs.writeFile(entry, '// my old wrapper\n')
+    const args = ['install', '--platform', 'opencode', '--target', dir, '--json']
+    const snapshot = async () => {
+      const root = path.join(dir, '.opencode')
+      const files = (await fs.readdir(root, { recursive: true })).sort()
+      return Promise.all(files.map(async (f) => {
+        const stat = await fs.stat(path.join(root, f))
+        return stat.isFile() ? `${f} ${stat.mtimeMs} ${await fs.readFile(path.join(root, f), 'utf-8')}` : f
+      }))
+    }
+    expect((await cli(args)).code).toBe(0)
+    expect(await fs.readFile(`${entry}.bak`, 'utf-8')).toBe('// my old wrapper\n')
+    const first = await snapshot()
+    expect((await cli(args)).code).toBe(0)
+    expect(await snapshot()).toEqual(first)
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('opencode refuses a package.json it cannot read, changing nothing', async () => {
+    const dir = await tmpDir()
+    const manifest = path.join(dir, '.opencode', 'package.json')
+    await fs.mkdir(path.dirname(manifest), { recursive: true })
+    await fs.writeFile(manifest, '{ nope')
+    const { code, stderr } = await cli(['install', '--platform', 'opencode', '--target', dir, '--json'])
+    expect(code).toBe(1)
+    expect(stderr).toContain(manifest)
+    expect(await fs.readFile(manifest, 'utf-8')).toBe('{ nope')
+    await expect(fs.access(path.join(dir, '.opencode', 'plugins', 'oficina.js'))).rejects.toThrow()
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('doctor compares the installed versions with the CLI', async () => {
+    const dir = await tmpDir()
+    await cli(['install', '--platform', 'opencode', '--target', dir, '--json'])
+    const version = (await cli(['--version'])).stdout.trim()
+    const installed = async (name: string, v: string) => {
+      const at = path.join(dir, '.opencode', 'node_modules', name)
+      await fs.mkdir(at, { recursive: true })
+      await fs.writeFile(path.join(at, 'package.json'), JSON.stringify({ name, version: v }))
+    }
+    const doctor = () => cli(['doctor', '--target', dir, '--json'])
+    await installed('ai-office-core', version)
+    await installed('ai-office-host-opencode', '0.0.1')
+    const stale = await doctor()
+    expect(stale.code).toBe(1)
+    expect(JSON.parse(stale.stdout).findings).toEqual([{ item: 'ai-office-host-opencode', expected: version, found: '0.0.1' }])
+    await installed('ai-office-host-opencode', version)
+    expect((await doctor()).code).toBe(0)
     await fs.rm(dir, { recursive: true, force: true })
   })
 
@@ -233,33 +293,25 @@ describe('install safety and --target handling', () => {
     }
   })
 
-  it('the generated OpenCode entry only initializes the office where a run exists', async () => {
-    // Inside the fake home, so the upward search cannot reach the real one.
+  it('the generated OpenCode entry only re-exports the plugin of the package', async () => {
     const dir = await fs.mkdtemp(path.join(fakeHome, 'proj-'))
     await cli(['install', '--platform', 'opencode', '--target', dir, '--json'])
-    const stubs = path.join(dir, '.opencode', 'node_modules')
-    const stub = async (name: string, code: string) => {
-      await fs.mkdir(path.join(stubs, name), { recursive: true })
-      await fs.writeFile(path.join(stubs, name, 'package.json'), JSON.stringify({ name, type: 'module', exports: './index.js' }))
-      await fs.writeFile(path.join(stubs, name, 'index.js'), code)
-    }
-    await stub('@opencode/plugin', 'export const Plugin = { define: (p) => p }')
-    await stub('ai-office-core', `export const logger = () => ({ info() {} })
-      export class OfficeFactory { getPrimary() { return { paths: {}, init: async () => { globalThis.inits = (globalThis.inits ?? 0) + 1 } } } }`)
-    await stub('ai-office-host-opencode', `export class OpenCodeAdapter {
-      async initialize() {} setContext() {} setOfficeFactory() {} async registerTools() {}
-      async registerScopeGuardHooks() {} async registerContextHooks() {} shutdown() {} }`)
-    const runner = path.join(dir, 'run.mjs')
-    const entry = pathToFileURL(path.join(dir, '.opencode', 'plugins', 'oficina.js')).href
+    const entry = path.join(dir, '.opencode', 'plugins', 'oficina.js')
+    const code = (await fs.readFile(entry, 'utf-8')).split('\n').filter((l) => l && !l.startsWith('//'))
+    expect(code).toEqual(["export { default } from 'ai-office-host-opencode/v2';"])
+
+    // And it loads: whatever the package exports is the plugin.
+    const at = path.join(dir, '.opencode', 'node_modules', 'ai-office-host-opencode')
+    await fs.mkdir(at, { recursive: true })
+    await fs.writeFile(
+      path.join(at, 'package.json'),
+      JSON.stringify({ name: 'ai-office-host-opencode', type: 'module', exports: { './v2': './v2.js' } }),
+    )
+    await fs.writeFile(path.join(at, 'v2.js'), "export default { id: 'oficina' }")
     await fs.writeFile(path.join(dir, '.opencode', 'package.json'), '{"type":"module"}')
-    await fs.writeFile(runner, `const plugin = (await import(${JSON.stringify(entry)})).default
-      await plugin.setup({ location: { directory: ${JSON.stringify(dir)} } })
-      console.log(globalThis.inits ?? 0)`)
-    const count = async () => (await run(process.execPath, [runner], { env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome } })).stdout.trim()
-    expect(await count()).toBe('0')
-    await fs.mkdir(path.join(dir, '.oficina'))
-    await fs.writeFile(path.join(dir, '.oficina', 'state.json'), '{}')
-    expect(await count()).toBe('1')
+    const probe = `console.log((await import(${JSON.stringify(pathToFileURL(entry).href)})).default.id)`
+    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', probe])
+    expect(stdout.trim()).toBe('oficina')
     await fs.rm(dir, { recursive: true, force: true })
   })
 

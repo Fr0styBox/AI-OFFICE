@@ -194,7 +194,7 @@ function renderPrompt(
   mission: string,
   failureModes: string[],
 ): string {
-  const rolePhrase = `un especialista en ${capabilities.join(", ") || input.role}`
+  const rolePhrase = `un ingeniero de software especializado en ${capabilities.join(", ") || input.role}`
   const missionPhrase = `que resuelve ${mission.toLowerCase()}.`
 
   return FACTORY_PROMPT_TEMPLATE.replaceAll("{{display_name}}", displayName)
@@ -407,7 +407,7 @@ function generateAgentBody(
   const sections = [
     `# ${displayName} Agent Personality`,
     "",
-    `You are **${displayName}**, a specialist in ${capabilitiesList} focused on ${mission.toLowerCase()}.`,
+    `You are **${displayName}**, a software engineer specialized in ${capabilitiesList}, focused on ${mission.toLowerCase()}.`,
     "",
     "## Your Identity & Memory",
     "",

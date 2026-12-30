@@ -1,7 +1,7 @@
 // Behaviour checks against a FAKE agy executable and fake Stop events.
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -112,6 +112,28 @@ describe('Stop hook with a real-shaped event', () => {
     return JSON.parse(r.stdout)
   }
   const card = (state: string, result: string | null = null) => ({ cards: { 'T-01': { state, result } } })
+
+  it('finds the office of a monorepo through intermediate project markers', () => {
+    const root = office(card('in_progress'))
+    let dir = root
+    // Deeper than any fixed number of levels, with a package and a repository on the way.
+    for (const name of ['apps', 'web', 'src', 'features', 'cart', 'ui', 'list', 'row', 'cell', 'icon']) {
+      dir = path.join(dir, name)
+      mkdirSync(dir)
+      writeFileSync(path.join(dir, 'package.json'), '{}')
+      mkdirSync(path.join(dir, '.git'))
+    }
+    expect(stop(dir).decision).toBe('continue')
+  })
+
+  it('runs as installed: copied alone, with no node_modules', () => {
+    const script = path.join(tmp(), 'verify.mjs')
+    copyFileSync(verifyScript, script)
+    const event = { workspacePaths: [office(card('in_progress'))], executionNum: 0 }
+    const r = spawnSync(process.execPath, [script], { cwd: tmp(), input: JSON.stringify(event), encoding: 'utf-8' })
+    expect(r.status, r.stderr).toBe(0)
+    expect(JSON.parse(r.stdout).decision).toBe('continue')
+  })
 
   it.each([
     ['in_progress', null],

@@ -12,8 +12,10 @@
 
 import path from "node:path"
 import fs from "node:fs/promises"
+import { locateOffice } from "./desk/locate.js"
 import { exists } from "./fsx.js"
 import { safeId } from "./ids.js"
+import { isUnsafeRoot, ProjectRootError } from "./projectRoot.js"
 
 export const PROJECT_MARKERS = [
   "package.json",
@@ -71,42 +73,23 @@ export async function looksLikeProjectRoot(dir: string): Promise<boolean> {
 }
 
 /**
- * Resuelve el project root.
+ * Resuelve el project root sin recorrer subdirectorios.
  *
- * 1. Si `cwd` es un project root → ese.
- * 2. Si no, busca subdirectorios de primer nivel que lo sean. Si hay
- *    exactamente uno → ese. Si hay varios → el de mayor cantidad de fuentes.
- * 3. Si no hay ninguno → `cwd`.
+ * La oficina de un ancestro gana (monorepo desde un paquete); si no hay, es
+ * `cwd`. El home y la raíz del disco se rechazan: ahí el gate y el tripwire
+ * recorrerían todo el usuario.
  */
 export async function resolveProjectRoot(cwd: string): Promise<string> {
   const abs = path.resolve(cwd)
-  if (await looksLikeProjectRoot(abs)) return abs
-
-  let entries: string[] = []
-  try {
-    entries = (await fs.readdir(abs, { withFileTypes: true }))
-      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules")
-      .map((e) => e.name)
-  } catch {
-    return abs
+  const office = locateOffice(abs)
+  if (office) return office
+  if (isUnsafeRoot(abs)) {
+    throw new ProjectRootError(
+      `[OFICINA] ${abs} es el home o la raíz del disco, no un proyecto. ` +
+        `Abrí el agente dentro de la carpeta del repo, o pasá root: "<ruta del repo>" a oficina_plan.`,
+    )
   }
-
-  const candidates: { dir: string; weight: number }[] = []
-  for (const name of entries) {
-    const dir = path.join(abs, name)
-    if (await looksLikeProjectRoot(dir)) {
-      let weight = 0
-      for (const sub of ["src", "lib", "app", "packages", "server", "client"]) {
-        if (exists(path.join(dir, sub))) weight += 10
-      }
-      candidates.push({ dir, weight })
-    }
-  }
-
-  if (candidates.length === 0) return abs
-  if (candidates.length === 1) return candidates[0]!.dir
-  candidates.sort((a, b) => b.weight - a.weight)
-  return candidates[0]!.dir
+  return abs
 }
 
 /**

@@ -10,12 +10,15 @@
  *   node scripts/verify-release.mjs               # versión = package.json workspace
  *   node scripts/verify-release.mjs --version 5.0.5
  *   node scripts/verify-release.mjs --retries 5   # reintenta por propagación
+ *   node scripts/verify-release.mjs --tag next    # dist-tag a comprobar (por defecto latest)
+ *   node scripts/verify-release.mjs --only a,b    # solo esos paquetes
  *
  * Exit 0 = los 9 paquetes verificados. Exit 1 = alguno falta o difiere.
  */
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { view } from './npm-cmd.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -28,14 +31,17 @@ const forcedVersion = flag('--version', null)
 const retries = Number(flag('--retries', '5'))
 const retryDelayMs = Number(flag('--retry-delay', '3000'))
 
-const packagesDir = path.join(root, 'packages')
+const tag = flag('--tag', 'latest')
+const only = flag('--only', null)?.split(',')
+
+const packagesDir =path.join(root, 'packages')
 const workspaces = readdirSync(packagesDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => path.join(packagesDir, d.name, 'package.json'))
   .filter((p) => {
     try {
       const pkg = JSON.parse(readFileSync(p, 'utf-8'))
-      return pkg.name && pkg.private !== true
+      return pkg.name && pkg.private !== true && (!only || only.includes(pkg.name))
     } catch {
       return false
     }
@@ -48,19 +54,6 @@ if (workspaces.length === 0) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function npmView(name, field) {
-  const { execFile } = await import('node:child_process')
-  const { promisify } = await import('node:util')
-  const run = promisify(execFile)
-  // Windows: npm is npm.cmd — execFile without a shell gives ENOENT.
-  const isWindows = process.platform === 'win32'
-  const { stdout } = await run(isWindows ? 'npm.cmd' : 'npm', ['view', name, field, '--json'], {
-    timeout: 30_000,
-    shell: isWindows,
-  })
-  return JSON.parse(stdout.trim())
-}
-
 let failed = 0
 for (const pkgPath of workspaces) {
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'))
@@ -70,12 +63,12 @@ for (const pkgPath of workspaces) {
 
   for (let attempt = 1; attempt <= retries && !ok; attempt++) {
     try {
-      const version = await npmView(pkg.name, 'version')
-      const latest = await npmView(pkg.name, 'dist-tags.latest')
-      if (version === expected && latest === expected) {
+      const version = await view(`${pkg.name}@${expected}`, 'version')
+      const tagged = await view(pkg.name, `dist-tags.${tag}`)
+      if (version === expected && tagged === expected) {
         ok = true
       } else {
-        lastError = `version=${version} latest=${latest} expected=${expected}`
+        lastError = `version=${version} ${tag}=${tagged} expected=${expected}`
       }
     } catch (err) {
       lastError = String(err.message || err)

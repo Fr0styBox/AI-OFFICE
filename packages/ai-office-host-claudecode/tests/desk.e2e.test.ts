@@ -110,6 +110,10 @@ describe('office desk in Claude Code', { timeout: 120_000 }, () => {
     expect(decision(before('Agent', { prompt: 'AI-OFFICE ticket tk-000000000000' }))).toBe('deny');
   });
 
+  it('refuses an agent launch without a ticket while the run is open', () => {
+    expect(decision(before('Agent', { prompt: 'just do it', subagent_type: 'general-purpose' }))).toBe('deny');
+  });
+
   it('gives an unjoined worker no write access and no tools', async () => {
     expect(decision(before('Write', { file_path: 'src/hello.js' }, 'w1', 'ai-office:worker'))).toBe('deny');
     expect((await call('oficina_bus', { action: 'receive', agentId: 'build' }, 'w1')).isError).toBe(true);
@@ -179,6 +183,26 @@ describe('office desk in Claude Code', { timeout: 120_000 }, () => {
     expect(verdict.isError, verdict.text).toBe(false);
     // The card stays in `review` until the gate, but the reviewer is finished.
     expect(hook({ hook_event_name: 'SubagentStop', agent_id: 'r1', agent_type: 'ai-office:reviewer' })).toEqual({});
+  });
+
+  it('gives an agent left over from another run no write access', () => {
+    const file = path.join(project, '.oficina', 'cc', 'registry.json');
+    const saved = readFileSync(file, 'utf8');
+    const data = JSON.parse(saved);
+    data.members.w1.runId = 'previous-run';
+    writeFileSync(file, JSON.stringify(data));
+    expect(decision(before('Write', { file_path: 'src/hello.js' }, 'w1'))).toBe('deny');
+    writeFileSync(file, saved);
+  });
+
+  it('gives a released agent no write access', () => {
+    const file = path.join(project, '.oficina', 'state.json');
+    const saved = readFileSync(file, 'utf8');
+    const data = JSON.parse(saved);
+    data.sessions['cc:w1'] = { ...data.sessions['cc:w1'], kind: 'work', agentId: data.cards[cardId].owner, cardId: null, released: true };
+    writeFileSync(file, JSON.stringify(data));
+    expect(decision(before('Write', { file_path: 'src/hello.js' }, 'w1'))).toBe('deny');
+    writeFileSync(file, saved);
   });
 
   it('closes the card through the gate and then lets the run end', async () => {

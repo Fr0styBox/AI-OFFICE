@@ -29,6 +29,7 @@
 
 import type { Card, Ficha, RosterEntry } from "./types.js"
 import { CHANNELS } from "./bus.js"
+import { renderSkillsSection, type SkillInfo } from "./skills.js"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tipos
@@ -182,6 +183,7 @@ export interface BriefingArtifact {
 
 /** Contexto que el Commander le pasa al briefing. */
 export interface BriefingContext {
+  skills?: SkillInfo[]
   ficha: Ficha
   card: Card
   objective: string
@@ -215,7 +217,7 @@ export function buildBriefing(ctx: BriefingContext): Briefing {
     "contexto-conocido": renderKnownContext(ctx),
     "contexto-desconocido": renderUnknownContext(ctx),
     territorio: renderTerritory(card, ficha),
-    protocolo: renderProtocol(ficha, card),
+    protocolo: `${renderProtocol(ficha, card)}\n\n${renderSkillsSection(card, ficha, ctx.skills)}`,
     bus: renderBus(ficha, ctx.coordinatorId),
     calidad: renderQuality(card),
     limites: renderLimits(ficha, card),

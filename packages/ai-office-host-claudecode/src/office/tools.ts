@@ -4,12 +4,13 @@
  * hook reports, never by what the model typed.
  */
 import { z } from 'zod';
-import { buildTools, type OficinaTool, type Office } from 'ai-office-core';
+import { buildTools, ensureIndependentReviewer, installedSkills, isRunOpen, renderSkillsSection, type OficinaTool, type Office } from 'ai-office-core';
 import {
   COORDINATOR,
   addTicket,
   createOffice,
   ensureBound,
+  isStale,
   join,
   readRegistry,
   sessionKey,
@@ -67,47 +68,13 @@ const callArgs = z.object({
   note: z.string().optional().describe('Extra context for the agent.'),
 });
 
-/**
- * A card's reviewer must be a separate subagent. The router may pick the
- * coordinator, which cannot review here, so such a card gets its own reviewer.
- */
-async function independentReviewer(office: Office, cardId: string): Promise<string> {
-  const state = await office.loadState();
-  const card = state.cards[cardId]!;
-  const roster = await office.loadRoster(state.runId);
-  const assigned = card.reviewer;
-  if (assigned && assigned !== COORDINATOR && assigned !== card.owner && roster.agents[assigned]) return assigned;
-  const id = `reviewer-${cardId}`;
-  await office.deploy(
-    {
-      id,
-      role: 'reviewer',
-      displayName: `Independent reviewer of ${cardId}`,
-      source: { kind: 'factory', template: 'claudecode/reviewer' } as never,
-      capabilities: ['code-review', 'testing', 'security'],
-      tools: ['read', 'glob', 'grep'],
-      scope: { mayTouch: [], forbidden: ['**'] },
-      canDelegate: false,
-      delegateBudget: 0,
-      peers: [],
-      mustNot: ['edit files', 'approve a criterion that was not demonstrated'],
-      onFinish: 'idle-join',
-      escalateTo: 'integrator',
-    },
-    card,
-    roster,
-    state,
-  );
-  await office.runUnderLock(async (fresh) => {
-    fresh.cards[cardId]!.reviewer = id;
-    await office.saveState(fresh);
-  });
-  return id;
-}
-
 function hostTools(office: Office): Record<string, { description: string; args: z.ZodType }> {
   return {
-    ...(buildTools(office) as Record<string, OficinaTool & { args: z.ZodType }>),
+    // A subagent session is `cc:<agent_id>`; anything else is the main session.
+    ...(buildTools(office, { isChildSession: (session) => session.startsWith('cc:') }) as Record<
+      string,
+      OficinaTool & { args: z.ZodType }
+    >),
     oficina_join: {
       description:
         'Subagents only: take your seat at the office with the ticket in your prompt. Call it before any other tool.',
@@ -139,7 +106,8 @@ function launchLine(ticket: { id: string; kind: TicketKind; agentId: string; car
 }
 
 async function launchList(office: Office): Promise<string> {
-  const tickets = Object.values((await readRegistry(office)).tickets);
+  const live = (await office.loadState()).tickets ?? {};
+  const tickets = Object.values((await readRegistry(office)).tickets).filter((t) => live[t.id]);
   if (tickets.length === 0) return '';
   return [
     '',
@@ -156,7 +124,7 @@ async function call(office: Office, args: z.infer<typeof callArgs>): Promise<Too
   if (args.purpose === 'review' && card.state !== 'review') {
     return fail(`${args.cardId} is ${card.state}; only a submitted card is reviewed.`);
   }
-  const agentId = args.purpose === 'review' ? await independentReviewer(office, args.cardId) : args.agentId;
+  const agentId = args.purpose === 'review' ? await ensureIndependentReviewer(office, args.cardId) : args.agentId;
   if (!agentId) return fail(`purpose="${args.purpose}" needs an agentId.`);
   const roster = await office.loadRoster(state.runId);
   const entry = roster.agents[agentId];
@@ -170,7 +138,7 @@ async function call(office: Office, args: z.infer<typeof callArgs>): Promise<Too
   const kind: TicketKind = args.purpose === 'rework' ? 'work' : args.purpose;
   const registry = await readRegistry(office);
   const live = Object.entries(registry.members).find(
-    ([, m]) => m.agentId === agentId && m.cardId === args.cardId && m.kind === kind,
+    ([, m]) => m.agentId === agentId && m.cardId === args.cardId && m.kind === kind && !isStale(m, state),
   );
   if (live) {
     await updateRegistry(office, (r) => {
@@ -196,6 +164,8 @@ async function call(office: Office, args: z.infer<typeof callArgs>): Promise<Too
       `Gate: ${card.gate}`,
       `Scope: ${card.scope.mayTouch.join(', ')}`,
       '',
+      renderSkillsSection(card, { capabilities: [] }, installedSkills(office.paths.projectRoot)),
+      '',
       args.purpose === 'review'
         ? `Review it independently. Read the changed files and .oficina/artifacts/${card.id}/, verify every criterion, then record the verdict with oficina_review. You cannot edit files.`
         : args.purpose === 'help'
@@ -205,6 +175,30 @@ async function call(office: Office, args: z.infer<typeof callArgs>): Promise<Too
     ].join('\n'),
   });
   return { text: `Ticket ready. Launch it now:\n${launchLine(ticket)}` };
+}
+
+/**
+ * Seats a main session as coordinator. It keeps the seat of another one only
+ * when that run is over, and records the relief.
+ */
+function seatCoordinator(office: Office, session: string): Promise<boolean> {
+  return office.runUnderLock(async (state) => {
+    const current = state.coordinator?.sessionId;
+    if (current === session) return true;
+    if (current && isRunOpen(state)) return false;
+    state.coordinator = { sessionId: session, resumes: 0, notified: [] };
+    if (current) {
+      state.decisions.push({
+        at: new Date(office.now()).toISOString(),
+        cardId: '—',
+        decision: 'takeover',
+        reason: `coordinación tomada por ${session} (antes: ${current}, corrida terminada)`,
+        actor: 'usuario',
+      });
+    }
+    await office.saveState(state);
+    return true;
+  });
 }
 
 export async function callTool(projectDir: string, name: string, raw: unknown): Promise<ToolResult> {
@@ -245,6 +239,7 @@ export async function callTool(projectDir: string, name: string, raw: unknown): 
       }
     }
     member = (await readRegistry(office)).members[caller.agent];
+    if (member && isStale(member, await office.loadState())) member = undefined;
     if (!member && !OPEN.has(name)) return fail('Join first: call oficina_join with the ticket in your prompt.');
     if (member) await ensureBound(office, caller.agent, member);
     if (COORDINATOR_ONLY.has(name)) return fail(`${name} is for the coordinator. Ask through oficina_bus.`);
@@ -259,11 +254,20 @@ export async function callTool(projectDir: string, name: string, raw: unknown): 
         'The coordinator cannot review: the verdict must come from an independent agent. Use oficina_call with purpose="review".',
       );
     }
-    if (name === 'oficina_plan' || name === 'oficina_dispatch') {
-      await updateRegistry(office, (r) => {
-        r.coordinator = caller.session;
-        r.stop = { board: '', blocks: 0 };
-      });
+    // Claude Code vouches for the main session (no agent_id), but only one window
+    // coordinates an open run. `oficina_stop` stays reachable: halt, then takeover.
+    if (!OPEN.has(name) && name !== 'oficina_stop') {
+      if (!(await seatCoordinator(office, caller.session))) {
+        return fail(
+          '[OFICINA] another session coordinates this run. To take over: oficina_stop action="halt", then action="takeover".',
+        );
+      }
+      if (name === 'oficina_plan' || name === 'oficina_dispatch') {
+        await updateRegistry(office, (r) => {
+          r.coordinator = caller.session;
+          r.stop = { board: '', blocks: 0 };
+        });
+      }
     }
   }
 
@@ -281,12 +285,19 @@ export async function callTool(projectDir: string, name: string, raw: unknown): 
     agent: agentId,
   });
 
+  // The Stop hook follows the registry: keep it on whoever holds the seat now.
+  if (!caller.agent && name === 'oficina_stop' && (await office.loadState()).coordinator?.sessionId === caller.session) {
+    await updateRegistry(office, (r) => {
+      r.coordinator = caller.session;
+    });
+  }
+
   let text = `${result.title}\n\n${result.output}`;
   if (name === 'oficina_dispatch') {
     const state = await office.loadState();
     const reviewers: string[] = [];
     for (const id of state.order) {
-      if (state.cards[id]?.owner) reviewers.push(`${id} → ${await independentReviewer(office, id)}`);
+      if (state.cards[id]?.owner) reviewers.push(`${id} → ${await ensureIndependentReviewer(office, id)}`);
     }
     text += `\n\nIndependent reviewers: ${reviewers.join(', ') || 'none'}` + (await launchList(office));
   }

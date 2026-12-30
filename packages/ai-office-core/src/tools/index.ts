@@ -19,6 +19,8 @@ import {dispatchOffice, reviveOwner} from '../dispatch.js'
 import {bootstrapIntegratorIfNeeded} from '../bootstrap.js'
 import {snapshotMesa, renderMesa} from '../mesa.js'
 import {shortId} from '../fsx.js'
+import {ActiveWorkersError, isRunOpen, resolveCaller, type Caller} from '../desk/identity.js'
+import {authorizeTool} from '../desk/policy.js'
 
 /**
  * La forma neutra de una tool.
@@ -91,34 +93,6 @@ function tool<TShape extends z.ZodRawShape>(input: {
   }
 }
 
-const TRUSTED_HOST_AGENTS = new Set([
-  "general",
-  "build",
-  "plan",
-  "oficina-commander",
-  "oficina-architect",
-  "oficina-integrator",
-])
-
-/**
- * Valida que el agentId del argumento coincida con la identidad real de la sesión (ctx.agent).
- * La identidad real viene del host (OpenCode) y no puede ser falsificada por el modelo.
- * Retorna null si es válido, o un mensaje de error si no coincide.
- */
-function validateAgentIdentity(args: { agentId: string }, ctx: ToolContext): string | null {
-  if (!ctx.agent) {
-    return null
-  }
-  if (
-    ctx.agent === args.agentId ||
-    TRUSTED_HOST_AGENTS.has(ctx.agent) ||
-    ctx.agent.startsWith("oficina-")
-  ) {
-    return null
-  }
-  return `agentId del argumento (${args.agentId}) no coincide con la sesión (${ctx.agent})`
-}
-
 const cardTypeSchema = z.enum([
   "exploration",
   "design",
@@ -140,6 +114,10 @@ const cardTypeSchema = z.enum([
  */
 /** Hooks que el entry point puede inyectar en el ciclo de la corrida. */
 export interface ToolHooks {
+  /** ¿La sesión tiene padre? Sin esto, toda sesión sin asiento se trata como raíz. */
+  isChildSession?: (sessionId: string) => boolean | Promise<boolean>
+  /** ¿La sesión sigue existiendo? Solo un `false` habilita la toma de control. */
+  sessionExists?: (sessionId: string) => boolean | Promise<boolean>
   /**
    * Resuelve el office para un directorio de sesión (ventana/hueco en una
    * sesión de otro proyecto). Sin esto, cada tool usa el `Office` base del
@@ -230,11 +208,21 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         const off = officeOf(ctx)
         await off.init()
         const state = await off.loadState(args.objective)
-        const updated = await off.savePlan(state, args.cards as never, {
-          mode: args.mode,
-          maxParallelAgents: args.maxParallelAgents ?? args.maxAgents,
-          objective: args.objective,
-        })
+        let updated
+        try {
+          updated = await off.savePlan(state, args.cards as never, {
+            mode: args.mode,
+            maxParallelAgents: args.maxParallelAgents ?? args.maxAgents,
+            objective: args.objective,
+          })
+        } catch (error) {
+          if (error instanceof ActiveWorkersError) return { title: "Plan rechazado", output: error.message }
+          throw error
+        }
+        // Una corrida nueva arranca con roster vacío: el coordinador vuelve a sentarse.
+        try {
+          await bootstrapIntegratorIfNeeded(off, ctx.agent)
+        } catch { /* best-effort */ }
         const roster = await off.loadRoster(updated.runId)
         const coordinator = ctx.agent && roster.agents[ctx.agent]?.canDelegate
           ? ctx.agent
@@ -259,7 +247,7 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
           ...(coordinator
             ? [`**agentId del coordinador: \`${coordinator}\`** (usalo en \`oficina_dispatch\` y demás tools de coordinación).`]
             : []),
-          `Siguiente paso: llamá \`oficina_assign\` para tomar la primera card.`,
+          `Siguiente paso: llamá \`oficina_dispatch\` para armar el equipo.`,
         ]
         return {
           title: `Plan guardado: ${updated.order.length} cards`,
@@ -333,9 +321,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         cardId: z.string().optional().describe("Card puntual a reclamar. Opcional."),
       },
       async execute(args, ctx) {
-        // Validar identidad: agentId debe coincidir con la sesión real
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         const state = await off.loadState()
@@ -405,9 +390,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         evidence: z.string().optional().describe("Salida real de los comandos, pegada literal."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         const state = await off.loadState()
@@ -448,9 +430,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         review: z.string().describe("El review completo en markdown: ledger de lectura, findings con path:línea, escenario de reproducción, fix y test de regresión."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         const state = await off.loadState()
@@ -567,9 +546,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         priority: z.enum(["low", "normal", "high", "critical"]).default("normal"),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.init()
@@ -650,9 +626,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         cardId: z.string().optional().describe("Card donde lo vas a usar."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         const state = await off.loadState()
@@ -728,9 +701,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         recommendation: z.string().describe("Cuál recomendás y por qué."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.escalate(args.cardId, args)
@@ -929,9 +899,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
           .describe("Si es true, arranca los subagentes en paralelo automáticamente."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.init()
@@ -1186,9 +1153,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         to: z.array(z.string()).optional().describe("Destinatarios (para offer)."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.init()
@@ -1292,9 +1256,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         note: z.string().optional().describe("Qué demuestra esta evidencia."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.init()
@@ -1320,8 +1281,21 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
           return { title: "Falta ref", output: "Indicá el `ref`: la ruta del artefacto, el test o el gate." }
         }
 
-        const { evidenceFromArtifact, evidenceFromInspection, evidenceFromExternal, evidenceFromTest } =
+        const { evidenceFromArtifact, evidenceFromInspection, evidenceFromExternal, evidenceFromTest, evidenceFromGate, validateEvidence } =
           await import("../evidence.js")
+
+        const checked = await validateEvidence({
+          kind: args.kind,
+          ref: args.ref,
+          cardId: card.id,
+          projectRoot: off.paths.projectRoot,
+          officeDir: off.paths.officeDir,
+          recordedBy: args.agentId,
+          owner: card.owner,
+          reviewer: card.reviewer,
+        })
+        if (!checked.ok) return { title: "Evidencia rechazada", output: checked.reason }
+        const ref = checked.ref
 
         const requirementText =
           args.requirement ?? card.acceptance[args.requirementIndex ?? 0] ?? ""
@@ -1334,13 +1308,15 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         }
 
         const node =
-          args.kind === "test"
-            ? evidenceFromTest(args.ref, card.id, requirementText, options)
-            : args.kind === "inspection"
-              ? evidenceFromInspection(args.ref, card.id, requirementText, options)
-              : args.kind === "external"
-                ? evidenceFromExternal(args.ref, card.id, requirementText, options)
-                : evidenceFromArtifact(args.ref, card.id, requirementText, options)
+          args.kind === "gate"
+            ? evidenceFromGate({ phase: ref.slice("gate:".length), outcome: "pass" } as never, card.id, requirementText, options)
+            : args.kind === "test"
+              ? evidenceFromTest(ref, card.id, requirementText, options)
+              : args.kind === "inspection"
+                ? evidenceFromInspection(ref, card.id, requirementText, options)
+                : args.kind === "external"
+                  ? evidenceFromExternal(ref, card.id, requirementText, options)
+                  : evidenceFromArtifact(ref, card.id, requirementText, options)
 
         await off.evidence.add(card.id, node)
         const graph = await off.evidence.graph(card)
@@ -1364,18 +1340,37 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         "despacha y no se gastan mas tokens. Con `resume` vuelve. Usalo si la corrida se esta " +
         "descontrolando, si el costo se dispara o si querés revisar antes de seguir.",
       args: {
-        action: z.enum(["halt", "resume", "release"]).default("halt"),
+        action: z.enum(["halt", "resume", "release", "takeover"]).default("halt"),
         reason: z.string().optional().describe("Por que frenas (para halt)."),
         agentId: z.string().describe("Tu id de agente (obligatorio para auditoría)."),
+        targetAgentId: z.string().optional().describe("Agente a liberar (para release)."),
       },
       async execute(args, ctx) {
-        // Validar identidad (agentId obligatorio)
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.init()
         const state = await off.loadState()
+
+        if (args.action === "takeover") {
+          const taken = await off.runUnderLock(async (fresh) => {
+            const current = fresh.coordinator?.sessionId
+            const gone = !current || (await hooks.sessionExists?.(current)) === false
+            if (!fresh.halt && !gone) return false
+            fresh.coordinator = { sessionId: ctx.sessionID, resumes: 0, notified: [] }
+            fresh.decisions.push({
+              at: new Date(off.now()).toISOString(),
+              cardId: "—",
+              decision: "takeover",
+              reason: `coordinación tomada por ${ctx.sessionID} (antes: ${current ?? "nadie"})`,
+              actor: "usuario",
+            })
+            await off.saveState(fresh)
+            return true
+          })
+          return taken
+            ? { title: "Coordinación tomada", output: "Esta sesión coordina la corrida." }
+            : denied("[OFICINA] el coordinador sigue activo: primero oficina_stop action=halt.")
+        }
 
         if (args.action === "resume") {
           await off.resume(state)
@@ -1387,13 +1382,14 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         }
 
         if (args.action === "release") {
-          const targetSession = await off.releaseAgent(args.agentId)
+          const target = args.targetAgentId ?? args.agentId
+          const targetSession = await off.releaseAgent(target)
           if (!targetSession) {
-            return { title: "No se encontró sesión", output: `No hay sesión activa para el agente ${args.agentId}` }
+            return { title: "No se encontró sesión", output: `No hay sesión activa para el agente ${target}` }
           }
           return {
             title: "Binding liberado",
-            output: `Sesión ${targetSession} desvinculada de su card. El agente ${args.agentId} ya no tiene scope restringido.`,
+            output: `Sesión ${targetSession} desvinculada de su card. El agente ${target} ya no tiene card.`,
             metadata: { released: true, sessionId: targetSession },
           }
         }
@@ -1609,9 +1605,6 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
         to: z.array(z.string()).optional().describe("Destinatarios (para HELP_RESPOND)."),
       },
       async execute(args, ctx) {
-        // Validar identidad
-        const identityError = validateAgentIdentity(args, ctx)
-        if (identityError) return { title: "Identidad inválida", output: identityError }
 
         const off = officeOf(ctx)
         await off.init()
@@ -1753,36 +1746,63 @@ export function buildTools(office: Office, hooks: ToolHooks = {}): Record<string
     }),
   } as Record<string, OficinaTool>
 
-  // v3.2.6: arranque en frío — si no hay ningún agente con canDelegate en
-  // el roster y la sesión es de host confiable (build|general|plan|oficina-*),
-  // se auto-despliega un Comandante builtin. Idempotente.
+  // Identidad y rol salen de la sesión, nunca de lo que escribió el modelo
+  // (C01, C02). El wrapper es la única puerta de todas las tools.
   const wrapped: Record<string, OficinaTool> = {}
   for (const [name, t] of Object.entries(defs)) {
     wrapped[name] = {
       ...t,
-      execute: (async (args: unknown, ctx: { directory: string; sessionID: string; agent: string; messageID: string }) => {
+      execute: (async (args: unknown, ctx: ToolContext) => {
         const off = officeOf(ctx)
         await off.ensureReady()
-        try { await bootstrapIntegratorIfNeeded(off, ctx.agent) } catch { /* best-effort */ }
-        return t.execute((await resolveCoordinatorAlias(off, args, ctx.agent)) as never, ctx)
+        const input = (args ?? {}) as Record<string, unknown>
+        const caller = await callerOf(off, name, input, ctx)
+        if (name === "oficina_plan" && caller.kind === "root" && (await off.loadState()).coordinator) {
+          return denied("[OFICINA] oficina_plan: solo coordinador mientras la corrida esté abierta.")
+        }
+        const auth = authorizeTool(caller, name, input)
+        if (!auth.ok) return denied(auth.reason)
+        return t.execute(auth.args as never, ctx)
       }) as never,
     }
   }
   return wrapped
+
+  /**
+   * Quién llama. La primera raíz que coordina queda registrada; el arranque en
+   * frío despliega su ficha si el roster todavía no tiene a nadie que delegue.
+   */
+  async function callerOf(off: Office, name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<Caller> {
+    const isChild = (await hooks.isChildSession?.(ctx.sessionID)) ?? false
+    const state = await off.loadState()
+    let caller = resolveCaller(state, ctx.sessionID, isChild)
+
+    // Mirar el tablero no toma el mando; frenar o tomar el control tampoco.
+    const passive =
+      name === "oficina_board" ||
+      name === "oficina_status" ||
+      (name === "oficina_stop" && args.action !== "resume" && args.action !== "release")
+    if (caller.kind === "root" && !passive && (!state.coordinator || (name === "oficina_plan" && !isRunOpen(state)))) {
+      await off.runUnderLock(async (fresh) => {
+        fresh.coordinator = { sessionId: ctx.sessionID, resumes: 0, notified: [] }
+        await off.saveState(fresh)
+      })
+      caller = { kind: "coordinator", agentId: null, cardId: null }
+    }
+
+    if (caller.kind === "root") return { ...caller, agentId: "usuario" }
+    if (caller.kind !== "coordinator") return caller
+    try {
+      await bootstrapIntegratorIfNeeded(off, ctx.agent)
+    } catch { /* best-effort */ }
+    const roster = await off.loadRoster((await off.loadState()).runId)
+    const own = ctx.agent && roster.agents[ctx.agent]?.canDelegate ? ctx.agent : undefined
+    const delegator = Object.values(roster.agents).find((a) => a.canDelegate)?.id
+    return { ...caller, agentId: own ?? delegator ?? ctx.agent ?? "integrator" }
+  }
 }
 
-/**
- * Las instrucciones nombran al coordinador "commander"/"integrator", pero su
- * ficha se despliega con el nombre del agente del host (p. ej. "build").
- */
-async function resolveCoordinatorAlias(off: Office, args: unknown, hostAgent: string): Promise<unknown> {
-  const agentId = (args as { agentId?: unknown } | null)?.agentId
-  if ((agentId !== "commander" && agentId !== "integrator") || !hostAgent) return args
-  const state = await off.loadState()
-  const roster = await off.loadRoster(state.runId)
-  if (roster.agents[agentId] || !roster.agents[hostAgent]?.canDelegate) return args
-  return { ...(args as object), agentId: hostAgent }
-}
+const denied = (reason: string): OficinaToolResult => ({ title: "No autorizado", output: reason })
 
 function safeJson(text: string): Record<string, unknown> {
   try {

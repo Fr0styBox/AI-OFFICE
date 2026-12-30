@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -38,10 +38,18 @@ function findMarkedAncestor(dir: string): string | undefined {
   }
 }
 
-function isUnsafeRoot(p: string): boolean {
-  const n = path.resolve(p).toLowerCase();
-  return (
-    n === path.resolve(os.homedir()).toLowerCase() ||
-    n === path.parse(n).root.toLowerCase()
-  );
+/** El home y la raíz del disco nunca son un proyecto. */
+export function isUnsafeRoot(p: string): boolean {
+  const n = canonical(p);
+  return n === canonical(os.homedir()) || n === path.parse(n).root;
+}
+
+/** Sin alias 8.3 ni symlinks, para que el home se reconozca escrito de cualquier forma. */
+function canonical(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return realpathSync.native(abs).toLowerCase();
+  } catch {
+    return abs.toLowerCase();
+  }
 }

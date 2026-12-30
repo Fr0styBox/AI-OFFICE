@@ -233,7 +233,7 @@ describe('auto-continuation', () => {
 })
 
 describe('a card from plan to done', () => {
-  it('closes after the worker submits and the coordinator reviews and gates it', async () => {
+  it('closes after the worker submits, a called reviewer approves and the coordinator gates it', async () => {
     writeFileSync(path.join(dir, 'package.json'), `{"scripts":{"test":"node -e \\"console.log('1 passed')\\""}}`)
     const fake = fakeContext()
     await start(fake)
@@ -248,7 +248,8 @@ describe('a card from plan to done', () => {
     await call('oficina_assign', { agentId: owner, cardId: 'T-00' }, worker)
     expect(String((fake.ctx.session.prompt.mock.calls[0]![0] as { text: string }).text)).toContain('oficina_evidence')
     writeFileSync(path.join(dir, 'hello.txt'), 'hello\n')
-    await call('oficina_evidence', { action: 'add', agentId: owner, cardId: 'T-00', requirementIndex: 0, kind: 'test', ref: 'npm test' }, worker)
+    // C06: the reference has to exist.
+    await call('oficina_evidence', { action: 'add', agentId: owner, cardId: 'T-00', requirementIndex: 0, kind: 'artifact', ref: 'hello.txt' }, worker)
     const submitted = await call(
       'oficina_submit',
       { agentId: owner, cardId: 'T-00', handoff: 'Created hello.txt', evidence: '$ npm test\n1 passed (exit 0)' },
@@ -256,11 +257,13 @@ describe('a card from plan to done', () => {
     )
     expect(readState().cards['T-00'].state, submitted).toBe('review')
 
+    // C07: the coordinator calls a reviewer, which works in its own session.
+    await call('oficina_call', { cardId: 'T-00' }, planner)
     const reviewer = readState().cards['T-00'].reviewer as string
     const reviewed = await call(
       'oficina_review',
       { agentId: reviewer, cardId: 'T-00', verdict: 'approved', reason: 'hello.txt exists', review: 'Read hello.txt in full. No findings.' },
-      planner,
+      { sessionID: 'ses_child2', agent: 'general', messageID: 'msg_3' },
     )
     const gated = await call('oficina_gate', { cardId: 'T-00' }, planner)
 

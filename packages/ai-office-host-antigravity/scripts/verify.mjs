@@ -20,23 +20,31 @@
 // halted/paused/blocked, or after repeated continuations.
 
 import { readFileSync, existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-const MAX_DEPTH = 8;
 /** Highest `executionNum` at which the hook still asks the agent to continue. */
 const MAX_EXECUTIONS = 3;
 const STOPPED_RUN = new Set(['paused', 'blocked', 'escalated', 'abandoned']);
 
-/** Walk up from `start` looking for a directory that contains .oficina/state.json. */
+/**
+ * Walk up from `start` looking for a directory that contains .oficina/state.json.
+ * No other marker stops the walk (a monorepo package is not the office). It ends
+ * before the disk root and the user's home: an office kept there is not the office
+ * of every project below it, and must not hold their agents.
+ */
 function findOfficeRoot(start) {
-  let dir = path.resolve(start);
-  for (let i = 0; i < MAX_DEPTH; i++) {
+  const home = comparable(os.homedir());
+  for (let dir = path.resolve(start); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (comparable(dir) === home) break;
     if (existsSync(path.join(dir, '.oficina', 'state.json'))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
   }
   return null;
+}
+
+function comparable(dir) {
+  const resolved = path.resolve(dir);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 /** Decide whether the office still has unverified work. Returns null if clear. */

@@ -20,7 +20,6 @@ import {
   evidenceFromExternal,
   canCloseCard,
   DEFAULT_REQUIRED_LEVEL,
-  DEFAULT_RECORDED_AT,
   type EvidenceCard,
   type EvidenceGraph,
   type EvidenceNode,
@@ -48,7 +47,7 @@ function emptyGraph(overrides: Partial<EvidenceGraph> = {}): EvidenceGraph {
   const card = makeCard()
   return {
     cardId: card.id,
-    requirements: buildRequirementNodes(card),
+    requirements: buildRequirementNodes(card, { mandatoryCount: 2 }),
     missingMandatory: [],
     complete: false,
     minLevel: 0,
@@ -77,9 +76,9 @@ describe("buildRequirementNodes", () => {
     expect(first!.risks).toEqual([])
   })
 
-  it("marca los primeros 2 criterios como obligatorios y el resto no", () => {
+  it("marca todos los criterios como obligatorios por defecto", () => {
     const nodes = buildRequirementNodes(makeCard())
-    expect(nodes.map((n) => n.mandatory)).toEqual([true, true, false])
+    expect(nodes.map((n) => n.mandatory)).toEqual([true, true, true])
   })
 
   it("respeta mandatoryCount configurable", () => {
@@ -272,7 +271,7 @@ describe("missingMandatory y complete", () => {
           recordedAt: FIXED_AT,
         }),
       ],
-      { recordedAt: FIXED_AT },
+      { recordedAt: FIXED_AT, mandatoryCount: 2 },
     )
     expect(graph.missingMandatory).toEqual(["La sesión expira a los 30 minutos de inactividad"])
     expect(graph.complete).toBe(false)
@@ -296,7 +295,7 @@ describe("missingMandatory y complete", () => {
           recordedAt: FIXED_AT,
         }),
       ],
-      { recordedAt: FIXED_AT },
+      { recordedAt: FIXED_AT, mandatoryCount: 2 },
     )
     expect(graph.missingMandatory).toEqual([])
     expect(graph.complete).toBe(true)
@@ -313,7 +312,7 @@ describe("missingMandatory y complete", () => {
           recordedAt: FIXED_AT,
         }),
       ],
-      { recordedAt: FIXED_AT },
+      { recordedAt: FIXED_AT, mandatoryCount: 2 },
     )
     expect(graph.missingMandatory).toHaveLength(2)
     expect(graph.complete).toBe(false)
@@ -353,7 +352,7 @@ describe("canCloseCard", () => {
           recordedAt: FIXED_AT,
         }),
       ],
-      { recordedAt: FIXED_AT },
+      { recordedAt: FIXED_AT, mandatoryCount: 2 },
     )
     const verdict = canCloseCard(graph)
     expect(verdict.ok).toBe(true)
@@ -395,7 +394,7 @@ describe("canCloseCard", () => {
           recordedAt: FIXED_AT,
         }),
       ],
-      { recordedAt: FIXED_AT },
+      { recordedAt: FIXED_AT, mandatoryCount: 2 },
     )
     expect(canCloseCard(graph).ok).toBe(true)
     const strict = canCloseCard(graph, { requiredLevel: 4 })
@@ -585,9 +584,11 @@ describe("Determinismo", () => {
     expect(a.requirements[0]!.evidence[0]!.recordedAt).toBe(FIXED_AT)
   })
 
-  it("sin reloj inyectado usa el epoch fijo, no la hora del sistema", () => {
+  it("sin reloj inyectado usa la hora del sistema, no una fecha sintética", () => {
+    const before = Date.now()
     const node = evidenceFromTest("tests/login.test.ts", "T-00", "req")
-    expect(node.recordedAt).toBe(DEFAULT_RECORDED_AT)
+    expect(Date.parse(node.recordedAt)).toBeGreaterThanOrEqual(before)
+    expect(Date.parse(node.recordedAt)).toBeLessThanOrEqual(Date.now())
   })
 
   it("los ids de evidencia son estables y distintos por requisito", () => {

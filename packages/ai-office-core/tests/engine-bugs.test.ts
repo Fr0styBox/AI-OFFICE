@@ -72,16 +72,25 @@ async function submitted(): Promise<void> {
   await planned()
   await office.claimCard(await office.loadState(), "worker", "T-00", "ses-worker")
   await office.submitWork(await office.loadState(), "T-00", "worker", { handoff: "h", evidence: "e" }, "ses-worker")
+  await seatReviewer()
 }
 
-const review = (verdict = "approved", session = "ses-coord", agentId = "build") =>
+/** C02/C07: solo una sesión sentada como reviewer registra veredictos. */
+async function seatReviewer(): Promise<void> {
+  await fs.writeFile(path.join(dir, "a.test.js"), "test('a works', () => {})\n")
+  const state = await office.loadState()
+  office.bindSession(state, "ses-rev", "build", "T-00", "review")
+  await office.saveState(state)
+}
+
+const review = (verdict = "approved", session = "ses-rev", agentId = "build") =>
   call("oficina_review", { agentId, cardId: "T-00", verdict, reason: "ok", review: "r" }, session)
 
 async function addEvidence(): Promise<void> {
-  await call("oficina_evidence", { action: "add", cardId: "T-00", agentId: "worker", kind: "test", ref: "npm test", requirementIndex: 0 }, "ses-worker", "general")
+  await call("oficina_evidence", { action: "add", cardId: "T-00", agentId: "worker", kind: "test", ref: "a.test.js", requirementIndex: 0 }, "ses-worker", "general")
 }
 
-const gate = () => call("oficina_gate", { cardId: "T-00" }, "ses-worker", "general")
+const gate = () => call("oficina_gate", { cardId: "T-00" }, "coord")
 const card = async () => (await office.loadState()).cards["T-00"]!
 
 describe("capabilities de host sin `static capabilities`", () => {
@@ -108,8 +117,9 @@ describe("capabilities de host sin `static capabilities`", () => {
 })
 
 describe("review", () => {
-  it("una sesión sin binding puede revisar aunque haya workers bindeados", async () => {
+  it("una sesión sin binding no revisa; la sentada como reviewer sí", async () => {
     await submitted()
+    expect((await review("approved", "ses-coord")).title).toBe("No autorizado")
     const res = await review()
     expect(res.title).toBe("T-00: approved")
     expect((await office.loadState()).sessions["ses-coord"]).toBeUndefined()
@@ -118,13 +128,14 @@ describe("review", () => {
   it("rechaza la sesión de otro agente con un mensaje accionable", async () => {
     await submitted()
     const res = await review("approved", "ses-worker")
-    expect(res.title).toBe("Review inválido")
-    expect(res.output).toContain("worker")
-    expect(res.output).toContain("otra sesión")
+    expect(res.title).toBe("No autorizado")
+    expect(res.output).toContain("sos worker")
+    expect(res.output).toContain("solo reviewer")
   })
 
   it("solo revisa cards en review", async () => {
     await planned()
+    await seatReviewer()
     const res = await review()
     expect(res.title).toBe("Review inválido")
     expect(res.output).toContain("oficina_submit")

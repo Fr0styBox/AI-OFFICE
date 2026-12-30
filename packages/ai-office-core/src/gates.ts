@@ -18,7 +18,7 @@
 import path from "node:path"
 import { execFile } from "node:child_process"
 import fs from "node:fs/promises"
-import type { GateOutcome, GatePhase, GatePhaseResult, GateResult } from "./types.js"
+import type { Card, GateOutcome, GatePhase, GatePhaseResult, GateResult } from "./types.js"
 import { nowIso } from "./fsx.js"
 
 /** Configuración de un gate. */
@@ -175,6 +175,103 @@ function na(phase: GatePhase, reason: string): GatePhaseResult {
   return { phase, command: null, outcome: "na", exitCode: null, output: "", detail: reason, reason }
 }
 
+/** Motivo de `na` en una card de exploración, diseño o docs sin código. */
+export const CODE_FREE_REASON =
+  "card de exploración, diseño o docs sin código en el scope: no hay nada que compilar ni probar"
+
+/** Motivo de `not_run` cuando una card con código no ejecutó ninguna fase. */
+export const NO_EXECUTABLE_PHASE_REASON =
+  "Ninguna fase ejecutable: build, typecheck, lint y test quedaron en N/A. Un gate que no corrió nada no verifica código. " +
+  "Definí al menos un script `test` (o `build`, `typecheck`, `lint`) en el proyecto."
+
+const EXECUTABLE_PHASES: readonly GatePhase[] = ["build", "typecheck", "lint", "test"]
+
+const CODE_FREE_TYPES: ReadonlySet<Card["type"]> = new Set<Card["type"]>(["exploration", "design", "docs"])
+
+/**
+ * Extensiones que no son código. Es una lista de permitidos a propósito: lo
+ * desconocido se trata como código y corre los gates.
+ */
+const NON_CODE_EXTENSIONS = new Set([
+  ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc", ".pdf", ".png", ".jpg", ".jpeg",
+  ".gif", ".webp", ".svg", ".ico", ".mmd", ".puml", ".drawio", ".excalidraw",
+])
+
+/** Archivos sin extensión (o marcadores) que tampoco son código. */
+const NON_CODE_NAMES = new Set(["license", "notice", "readme", "changelog", "authors", ".gitkeep", ".ds_store"])
+
+/** Tope de entradas a mirar antes de rendirse y asumir que hay código. */
+const CODE_SCAN_LIMIT = 5_000
+
+function isNonCodeFile(name: string): boolean {
+  const lower = name.toLowerCase()
+  return NON_CODE_NAMES.has(lower) || NON_CODE_EXTENSIONS.has(path.extname(lower))
+}
+
+/** Extensiones que fija el último segmento de un patrón (`*.md`, `*.{md,mdx}`). */
+function patternExtensions(segment: string): string[] | undefined {
+  const match = /\.(?:\{([a-z0-9,]+)\}|([a-z0-9]+))$/i.exec(segment)
+  const list = match?.[1] ?? match?.[2]
+  return list?.split(",").map((ext) => `.${ext.toLowerCase()}`)
+}
+
+/** ¿Hay algún archivo de código bajo `dir`? Ante la duda, sí. */
+async function containsCode(dir: string, budget: { left: number }): Promise<boolean> {
+  let entries
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch (err) {
+    // Lo que todavía no existe no tiene código. Cualquier otro error, sí.
+    return (err as NodeJS.ErrnoException).code !== "ENOENT"
+  }
+
+  for (const entry of entries) {
+    if (--budget.left < 0) return true
+    if (entry.isDirectory()) {
+      if (SCAN_EXCLUDES.has(entry.name)) continue
+      if (await containsCode(path.join(dir, entry.name), budget)) return true
+    } else if (!entry.isFile() || !isNonCodeFile(entry.name)) {
+      return true
+    }
+  }
+  return false
+}
+
+/** ¿Este patrón de `mayTouch` puede alcanzar código? */
+async function patternReachesCode(projectRoot: string, pattern: string): Promise<boolean> {
+  const segments = pattern.trim().replace(/\\/g, "/").split("/").filter((s) => s !== "" && s !== ".")
+  const globAt = segments.findIndex((s) => /[*?{[]/.test(s))
+  const last = segments.at(-1) ?? ""
+
+  if (globAt === -1) {
+    const target = path.resolve(projectRoot, segments.join("/"))
+    const stat = await fs.stat(target).catch(() => undefined)
+    if (stat?.isDirectory()) return containsCode(target, { left: CODE_SCAN_LIMIT })
+    // Una ruta nueva sin extensión es un directorio por crear.
+    if (!stat && !path.extname(last)) return false
+    return !isNonCodeFile(last)
+  }
+
+  const extensions = patternExtensions(last)
+  if (extensions) return !extensions.every((ext) => NON_CODE_EXTENSIONS.has(ext))
+
+  return containsCode(path.resolve(projectRoot, segments.slice(0, globAt).join("/")), { left: CODE_SCAN_LIMIT })
+}
+
+/**
+ * ¿La card puede saltarse build, typecheck, lint y test?
+ *
+ * Solo si es de exploración, diseño o docs **y** su scope no alcanza código.
+ * El tipo lo escribe quien planifica: por sí solo no alcanza.
+ */
+export async function isCodeFreeCard(projectRoot: string, card: Pick<Card, "type" | "scope">): Promise<boolean> {
+  if (!CODE_FREE_TYPES.has(card.type)) return false
+  for (const pattern of card.scope.mayTouch) {
+    if (await patternReachesCode(projectRoot, pattern)) return false
+  }
+  return true
+}
+
 /** Ejecuta una fase y clasifica el resultado. */
 export async function runPhase(
   phase: GatePhase,
@@ -231,7 +328,18 @@ export async function runTechnicalGates(
   tooling: Tooling,
   runner: CommandRunner = defaultRunner,
   scope: string[] = [],
+  card?: Pick<Card, "type" | "scope">,
 ): Promise<GatePhaseResult[]> {
+  // Secretos y diff corren siempre: solo se saltan las fases que ejecutan código.
+  const code =
+    card && (await isCodeFreeCard(projectRoot, card))
+      ? EXECUTABLE_PHASES.map((phase) => na(phase, CODE_FREE_REASON))
+      : await runCodePhases(projectRoot, tooling, runner)
+  return [...code, ...(await runSecrecyAndDiff(projectRoot, tooling, runner, scope))]
+}
+
+/** Build, typecheck, lint y test. */
+async function runCodePhases(projectRoot: string, tooling: Tooling, runner: CommandRunner): Promise<GatePhaseResult[]> {
   const results: GatePhaseResult[] = []
   const pm = tooling.packageManager
 
@@ -282,6 +390,18 @@ export async function runTechnicalGates(
   } else {
     results.push(na("test", "el proyecto no define script `test`"))
   }
+
+  return results
+}
+
+/** Escaneo de secretos y diff review. */
+async function runSecrecyAndDiff(
+  projectRoot: string,
+  tooling: Tooling,
+  runner: CommandRunner,
+  scope: string[],
+): Promise<GatePhaseResult[]> {
+  const results: GatePhaseResult[] = []
 
   // 5. Security grep — escaneo en código, portable a cualquier SO.
   const hits = await scanForSecrets(projectRoot, scope)
@@ -523,6 +643,20 @@ export function consolidate(
     if (results.length === 0) return "na"
     if (results.every((r) => r.outcome === "na")) return "na"
     return "pass"
+  }
+
+  // La fase de secretos en verde no puede tapar que no se ejecutó nada: `na`
+  // no es `pass`. Solo una card sin código puede tener las cuatro en `na`.
+  const executable = technical.filter((r) => EXECUTABLE_PHASES.includes(r.phase))
+  const nothingRan =
+    executable.length > 0 && executable.every((r) => r.outcome === "na" && r.reason !== CODE_FREE_REASON)
+  if (nothingRan) {
+    const marked = executable.find((r) => r.phase === "test") ?? executable[0]
+    technical = technical.map((r) =>
+      r === marked
+        ? { ...r, outcome: "not_run", output: NO_EXECUTABLE_PHASE_REASON, reason: NO_EXECUTABLE_PHASE_REASON }
+        : r,
+    )
   }
 
   const technicalOutcome = worst(technical)
